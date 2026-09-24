@@ -90,10 +90,10 @@ class Runtime:
     def public_agent(agent):
         return {k: v for k, v in agent.items() if k not in {"history", "pending", "baseline"}}
 
-    def resolve(self, pid, target):
+    def resolve(self, pid, target, *, allow_closed=False):
         for a in self.store.list("agent", pid):
             if target.casefold() in {a["id"], a["name"].casefold()}:
-                if a["status"] == "closed":
+                if a["status"] == "closed" and not allow_closed:
                     raise ValueError(f"{a['name']} is closed; their history and files remain available")
                 return a["id"]
         raise ValueError(f"Unknown agent: {target}")
@@ -109,17 +109,29 @@ class Runtime:
         reply_to=None,
         *,
         dispatch=True,
+        interrupt=False,
     ):
         p = self.store.get(pid, "project")
         if not text.strip():
             raise ValueError("Message is empty")
         targets = list(targets or [])
-        mentions = re.findall(r"(?<!\w)@([\wÀ-ÿ-]+)", text)
+        # Narrative updates/results may cite colleagues without addressing them.
+        # Only conversational messages infer recipients from mentions.
+        mentions = (
+            re.findall(r"(?<!\w)@([\wÀ-ÿ-]+)", text) if sender == "human" or kind == "message" else []
+        )
         for name in mentions:
             if name.lower() == "all":
                 targets += [a["id"] for a in self.store.list("agent", pid) if a["status"] != "closed"]
             else:
-                targets.append(self.resolve(pid, name))
+                try:
+                    mentioned = self.resolve(pid, name, allow_closed=True)
+                except ValueError:
+                    if sender == "human":
+                        raise
+                    continue
+                if self.store.get(mentioned)["status"] != "closed":
+                    targets.append(mentioned)
         if sender == "human" and not targets:
             targets = [p["director"]]
         targets = list(dict.fromkeys(self.resolve(pid, t) for t in targets))
@@ -137,6 +149,7 @@ class Runtime:
                     "channel": channel,
                     "kind": kind,
                     "reply_to": reply_to,
+                    "interrupt": sender == "human" or interrupt,
                 },
             )
             if dispatch:
@@ -417,6 +430,12 @@ class Runtime:
             if a["status"] == "recovering":
                 self.kick(a["id"])
 
+    def has_interrupt(self, aid):
+        # Ordinary peer notifications are consumed on the next model turn. They
+        # must not starve useful tool execution. Humans retain priority; any agent
+        # can explicitly flag a correction that invalidates pending actions.
+        return any(m["sender"] == "human" or m.get("interrupt", False) for m in self.store.inbox(aid))
+
     async def execute_pending(self, aid):
         a = self.store.get(aid)
         responses = []
@@ -435,9 +454,9 @@ class Runtime:
                     "Inspect files and jobs before retrying. Command job ID, if launched: j" + key
                 }
                 self.store.patch(key, status="done", result=result)
-            elif stop or self.store.inbox(aid):
+            elif stop or self.has_interrupt(aid):
                 result = {
-                    "interrupted": "New messages or a yield arrived; this action was NOT executed. Reassess."
+                    "interrupted": "A priority message or a yield arrived; this action was NOT executed. Reassess."
                 }
             else:
                 self.store.put(
@@ -562,7 +581,7 @@ class Runtime:
                 if (
                     state["status"] not in {"starting", "running"}
                     or time.monotonic() >= end
-                    or self.store.inbox(aid)
+                    or self.has_interrupt(aid)
                 ):
                     break
                 await asyncio.sleep(0.5)
@@ -574,7 +593,13 @@ class Runtime:
             )
             return {"agent_id": child["id"], "name": child["name"], "shared_workspace": True}
         if name == "chat":
-            m = self.message(pid, aid, args["text"], targets=args.get("notify", []))
+            m = self.message(
+                pid,
+                aid,
+                args["text"],
+                targets=args.get("notify", []),
+                interrupt=args.get("interrupt", False),
+            )
             return {"message_id": m["id"], "delivered_to": m["targets"]}
         if name == "read_room":
             query = args.get("query", "").casefold()

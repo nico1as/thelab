@@ -173,8 +173,10 @@ TOOLS = [
     tool(
         "chat",
         "Post a concise public observation, question, objection or result to the shared room. "
-        "notify contains colleague IDs or names to deliver and wake them. Do not notify everyone by default.",
-        {"text": S, "notify": A},
+        "notify contains colleague IDs or names to deliver and wake them. Do not notify everyone by default. "
+        "interrupt=true asks recipients to reassess before their next tool; reserve it for corrections "
+        "that invalidate pending work, not routine progress or acknowledgements.",
+        {"text": S, "notify": A, "interrupt": B},
         ["text"],
     ),
     tool(
@@ -204,6 +206,7 @@ TOOLS = [
     tool(
         "yield_work",
         "End this work interval or wait for colleagues. Give a public factual summary and next action. "
+        "Use summary='' to yield silently when there is no new information to publish. "
         "For code changes, report validation job IDs; untested work is labeled unverified, never a verified success. "
         "Update STATE.md with useful durable findings first. Incoming messages can resume you.",
         {"summary": S, "next_action": S, "waiting": B, "evidence_jobs": A},
@@ -224,6 +227,11 @@ unrelated work. Give a brief explicit response even when there is nothing left t
 
 Collaboration: use the shared room for useful discoveries, disagreements and coordination; notify relevant
 colleagues. Do not manufacture debates or spawn merely to meet a quota. Delegate independent useful work.
+Routine peer messages do not cancel tools already planned; they are read on the next model turn.
+Use chat interrupt=true only for a correction that invalidates a colleague's pending actions.
+Mentions in progress updates and final summaries are references, not notifications; use chat to notify.
+Do not circulate acknowledgements or congratulations that require no action. When nothing needs a reply,
+yield_work with summary=""; do not wake colleagues just to repeat that you are waiting or done.
 Inspect colleagues' status and existing files before duplicating work. All agents share the project and a
 Python environment; agree on file ownership and dependency changes. Never overwrite another agent's work.
 When a colleague is working and no independent work remains, yield_work(waiting=true) rather than

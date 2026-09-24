@@ -118,3 +118,40 @@ async def test_operator_stop_terminates_real_child_command(tmp_path):
     finally:
         await runtime.sandbox.remove(pid)
         await runtime.close()
+
+
+@pytest.mark.asyncio
+async def test_peer_message_does_not_interrupt_real_job_wait(tmp_path):
+    runtime = Runtime(Settings(data_dir=tmp_path))
+    project = runtime.project("Peer notifications", "")
+    pid, aid = project["id"], project["director"]
+    runtime.store.patch(pid, paused=True)  # No model calls during this tool contract test.
+    child = runtime.agent(pid, "Worker", "Inspect", aid)
+    try:
+        started = await runtime.tool(
+            aid,
+            "command",
+            {
+                "command": "sleep 1; echo completed",
+                "timeout": 10,
+            },
+            uid(),
+        )
+        runtime.message(pid, child["id"], "Je suis disponible", targets=[aid])
+        result = await runtime.tool(
+            aid,
+            "job",
+            {
+                "id": started["job_id"],
+                "operation": "wait",
+            },
+            uid(),
+        )
+        assert result["status"] == "completed"
+        assert result["exit_code"] == 0
+        assert "completed" in result["output"]
+        assert any(m["text"] == "Je suis disponible" for m in runtime.store.inbox(aid))
+        assert not runtime.tasks
+    finally:
+        await runtime.sandbox.remove(pid)
+        await runtime.close()

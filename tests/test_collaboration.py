@@ -144,6 +144,77 @@ async def test_delivery_interrupts_remaining_tool_actions(runtime):
     assert r.store.inbox(p["director"])
 
 
+@pytest.mark.asyncio
+async def test_summary_can_reference_closed_agents_without_failing_or_waking_them(runtime):
+    r, p = runtime
+    child = r.agent(p["id"], "NewEncoder", "Encode", p["director"])
+    await r.agent_action(child["id"], "close")
+    summary = "Le travail de @NewEncoder est terminé."
+    await r.finish(p["director"], "idle", "Disponible", summary)
+    assert r.store.get(p["director"])["status"] == "idle"
+    assert r.store.list("message", p["id"])[-1]["text"] == summary
+    assert not r.store.inbox(child["id"])
+    assert r.store.get(child["id"])["status"] == "closed"
+    # A human can discuss an archived colleague with the director as well.
+    m = r.message(p["id"], "human", "Qu’a fait @NewEncoder ?")
+    assert m["targets"] == [p["director"]]
+
+
+@pytest.mark.asyncio
+async def test_peer_progress_does_not_starve_file_write_but_priority_correction_interrupts(runtime):
+    r, p = runtime
+    peer = r.agent(p["id"], "Maya", "Inspect", p["director"])
+    for urgent, path in ((False, "progress.txt"), (True, "obsolete.txt")):
+        r.store.patch(
+            p["director"],
+            pending=[
+                {
+                    "key": uid(),
+                    "name": "write_file",
+                    "args": {"path": path, "content": "real file"},
+                }
+            ],
+        )
+        await r.tool(
+            peer["id"],
+            "chat",
+            {
+                "text": "Correction urgente" if urgent else "J’attends ton résultat",
+                "notify": [p["director"]],
+                "interrupt": urgent,
+            },
+            uid(),
+        )
+        await r.execute_pending(p["director"])
+        assert (r.workspace(p["id"]) / path).exists() is not urgent
+    assert len(r.store.inbox(p["director"])) == 2
+    r.intake(p["director"])
+    assert "J’attends ton résultat" in json.dumps(
+        r.store.get(p["director"])["history"], ensure_ascii=False
+    )
+
+
+def test_narrative_mentions_do_not_wake_colleagues_but_chat_does(runtime):
+    r, p = runtime
+    peer = r.agent(p["id"], "Maya", "Inspect", p["director"])
+    for kind in ("update", "result"):
+        m = r.message(p["id"], p["director"], "Merci @Maya et @inconnu", kind=kind)
+        assert m["targets"] == []
+    m = r.message(p["id"], p["director"], "@Maya peux-tu vérifier le format ?")
+    assert m["targets"] == [peer["id"]]
+
+
+@pytest.mark.asyncio
+async def test_quiet_yield_does_not_notify_parent(runtime):
+    r, p = runtime
+    peer = r.agent(p["id"], "Maya", "Inspect", p["director"])
+    result = await r.tool(peer["id"], "yield_work", {"summary": "", "waiting": True}, uid())
+    assert result["yield"]
+    assert r.store.get(peer["id"])["status"] == "waiting_team"
+    assert not r.store.inbox(p["director"])
+    assert not r.store.list("message", p["id"])
+
+
 def test_file_statistics_measure_actual_changes(tmp_path):
     files.write(tmp_path, "one.py", "a\nb\n")
     before = files.snapshot(tmp_path)
