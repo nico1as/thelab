@@ -12,7 +12,9 @@ const state = {
     terminal: null,
     editor: null,
     archived: false,
-    controlBusy: false
+    controlBusy: false,
+    showIntentions: localStorage.getItem('lab-show-intentions') === 'true',
+    intentionOverrides: new Map()
 };
 const labels = {
     working: 'En cours',
@@ -169,7 +171,9 @@ function render() {
     const el = $('#messages');
     const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 100;
     const previous = el.dataset.channel;
-    const html = visible.map(renderMessage).join('');
+    const html = groupMessages(visible).map(row => renderMessage(row.message, row.intentions, row.intentOnly)).join('');
+    $('#toggle-intentions').textContent = state.showIntentions ? 'Masquer les intentions' : 'Afficher les intentions';
+    $('#toggle-intentions').setAttribute('aria-pressed', String(state.showIntentions));
     if (el.innerHTML !== html) {
         el.innerHTML = html;
         if (atBottom || previous !== state.channel) el.scrollTop = el.scrollHeight
@@ -188,7 +192,39 @@ function render() {
     renderReply();
 }
 
-function renderMessage(m) {
+function groupMessages(messages) {
+    const rows = [];
+    const pending = new Map();
+    for (const m of messages) {
+        // Do not associate an earlier intention with a reply to a new human message.
+        if (m.sender === 'human') pending.clear();
+        if (m.kind === 'update' && !['human', 'system'].includes(m.sender)) {
+            let row = pending.get(m.sender);
+            if (!row) {
+                row = {message: m, intentions: [], intentOnly: true};
+                rows.push(row);
+                pending.set(m.sender, row);
+            }
+            row.intentions.push(m);
+        } else {
+            const previous = pending.get(m.sender);
+            if (previous) previous.attached = true;
+            rows.push({message: m, intentions: previous?.intentions || [], intentOnly: false});
+            pending.delete(m.sender);
+        }
+    }
+    return rows.filter(row => !row.attached);
+}
+
+function renderIntentions(intentions) {
+    if (!intentions.length) return '';
+    const key = intentions[0].id;
+    const expanded = state.intentionOverrides.get(key) ?? state.showIntentions;
+    const label = intentions.length > 1 ? `Intentions · ${intentions.length}` : 'Intention';
+    return `<div class="intentions"><button type="button" class="intention-toggle" data-intention="${esc(key)}" aria-expanded="${expanded}" aria-controls="intentions-${esc(key)}" title="Intentions publiques formulées par l’agent"><span aria-hidden="true">${expanded?'⌄':'›'}</span> ${label}</button><div id="intentions-${esc(key)}" class="intention-content ${expanded?'':'hidden'}">${intentions.map(m => `<div class="message-text intention-text">${markdown(m.text)}</div>`).join('')}</div></div>`;
+}
+
+function renderMessage(m, intentions = [], intentOnly = false) {
     if (m.sender === 'system') return `<div class="system-message"><span>⌁</span><span>${esc(m.text)}</span></div>`;
     const human = m.sender === 'human';
     const a = agent(m.sender);
@@ -212,7 +248,8 @@ function renderMessage(m) {
         footer = `<div class="result-footer"><span>${changes.created.length} créé(s)</span><span>${changes.modified.length} modifié(s)</span><span class="plus">+${changes.added_lines}</span><span class="minus">−${changes.removed_lines}</span><span>${validation === 'reported' ? 'Validation référencée' : 'Validation non établie'}</span></div>`;
     }
     const badge = m.kind === 'result' && !footer ? '' : kinds[m.kind];
-    return `<article class="message ${human ? 'human' : ''} kind-${esc(m.kind)}">${avatar(m.sender)}<div class="message-body"><div class="message-meta"><strong>${esc(name(m.sender))}</strong>${badge ? `<span class="message-label">${badge}</span>` : ''}<time>${time}</time></div><div class="message-text">${markdown(m.text)}</div>${footer}</div></article>`;
+    const compact = m.kind === 'result' && m.text.length <= 400 && !m.text.includes('```');
+    return `<article class="message ${human ? 'human' : ''} kind-${esc(m.kind)} ${intentOnly?'intent-only':''} ${compact?'compact-result':''}" data-message-id="${esc(m.id)}">${avatar(m.sender)}<div class="message-body"><div class="message-meta"><strong>${esc(name(m.sender))}</strong>${badge ? `<span class="message-label">${badge}</span>` : ''}<time>${time}</time></div>${renderIntentions(intentions)}${intentOnly?'':`<div class="message-text">${markdown(m.text)}</div>${footer}`}</div></article>`;
 }
 
 function renderAgent(a) {
@@ -356,6 +393,12 @@ document.addEventListener('click', async e => {
     const b = e.target.closest('button');
     if (!b) return;
     try {
+        if (b.dataset.intention) {
+            state.intentionOverrides.set(b.dataset.intention, b.getAttribute('aria-expanded') !== 'true');
+            render();
+            document.querySelector(`[data-intention="${CSS.escape(b.dataset.intention)}"]`)?.focus({preventScroll: true});
+            return;
+        }
         if (b.hasAttribute('data-close')) {
             b.closest('dialog').close();
             state.terminal = null
@@ -419,6 +462,12 @@ document.addEventListener('click', async e => {
     } catch (err) {
         toast(err.message)
     }
+});
+$('#toggle-intentions').addEventListener('click', () => {
+    state.showIntentions = !state.showIntentions;
+    state.intentionOverrides.clear();
+    localStorage.setItem('lab-show-intentions', String(state.showIntentions));
+    if (state.data) render();
 });
 $('#stop').addEventListener('click', async () => {
     if (!state.pid || state.controlBusy) return;

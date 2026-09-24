@@ -455,6 +455,7 @@ main {
 
 .toolbar {
     display: flex;
+    flex-wrap: wrap;
     gap: 5px;
     padding: 0 27px 12px;
     border-bottom: 1px solid var(--line);
@@ -542,6 +543,66 @@ main {
     font-size: 13px;
     line-height: 1.8;
     overflow-wrap: anywhere
+}
+
+.message.compact-result {
+    margin-bottom: 16px
+}
+
+.message.compact-result .message-body > .message-text {
+    font-size: 11.5px;
+    font-style: italic;
+    color: #626a59
+}
+
+.intentions {
+    margin: 0 0 6px
+}
+
+.intention-toggle {
+    font-size: 10px;
+    color: #727968;
+    padding: 3px 0;
+    text-align: left
+}
+
+.intention-toggle:hover {
+    color: #35412b
+}
+
+.intention-content {
+    border-left: 1px solid #dce1d4;
+    padding: 3px 0 3px 12px;
+    margin: 5px 0 10px
+}
+
+.message-text.intention-text {
+    font-size: 12px;
+    color: #68705d;
+    margin: 5px 0 10px
+}
+
+.message.intent-only {
+    margin-bottom: 12px
+}
+
+.intent-only .message-meta {
+    margin-bottom: 1px
+}
+
+.intent-only .intentions {
+    margin: 0
+}
+
+.intent-only .avatar {
+    width: 24px;
+    height: 24px;
+    margin-right: 5px
+}
+
+#toggle-intentions[aria-pressed="true"] {
+    background: #edf1e5;
+    color: #3f5031
 }
 
 .human .message-text {
