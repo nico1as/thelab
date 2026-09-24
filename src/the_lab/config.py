@@ -22,5 +22,7 @@ class Settings(BaseSettings):
     max_agents: int = Field(default=6, ge=1, le=32)
     max_jobs: int = Field(default=8, ge=1, le=64)
     context_chars: int = Field(default=100_000, ge=8000)
+    model_output_tokens: int = Field(default=16_384, ge=1024, le=65_536)
+    model_response_attempts: int = Field(default=3, ge=1, le=3)
     input_usd_per_million: float = Field(default=0, ge=0)
     output_usd_per_million: float = Field(default=0, ge=0)

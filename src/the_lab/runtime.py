@@ -280,8 +280,24 @@ class Runtime:
                 if not a["history"]:
                     return
                 self.update_agent(aid, activity="Prépare la prochaine action")
-                response, usage = await self.model.generate(a["history"], self.context(a))
-                self.account(pid, usage)
+
+                async def record_response(diagnostic):
+                    # Empty generations may be billed too; account and journal every attempt.
+                    self.account(pid, diagnostic["usage"])
+                    self.store.event(pid, "model.response", {"agent_id": aid, **diagnostic})
+                    if diagnostic["will_retry"]:
+                        self.update_agent(
+                            aid,
+                            activity=f"Gemini : réponse inexploitable "
+                            f"({diagnostic['finish_reason']}), nouvelle tentative {diagnostic['attempt'] + 1}"
+                            f"/{self.s.model_response_attempts}",
+                        )
+                        if reason := self.budget_reason(pid):
+                            raise RuntimeError(reason)
+
+                response, _usage = await self.model.generate(
+                    a["history"], self.context(a), on_response=record_response
+                )
                 calls = []
                 texts = []
                 for part in response.get("parts", []):

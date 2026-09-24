@@ -2,10 +2,82 @@
 
 import asyncio
 import json
+import logging
 
 import google.auth
 from google import genai
 from google.genai import types
+
+
+class ModelResponseError(RuntimeError):
+    """A provider reply was received but cannot safely advance the tool loop."""
+
+
+def enum_value(value):
+    return getattr(value, "value", value) or "UNSPECIFIED"
+
+
+def response_status(reply, attempt, output_limit):
+    """Keep provider diagnostics without storing thought text or signatures in events."""
+    candidates = reply.candidates or []
+    candidate = candidates[0] if candidates else None
+    parts = candidate.content.parts or [] if candidate and candidate.content else []
+    feedback = reply.prompt_feedback
+    blocked = enum_value(feedback.block_reason) if feedback else "UNSPECIFIED"
+    reason = enum_value(candidate.finish_reason) if candidate else "NO_CANDIDATES"
+    usage = reply.usage_metadata
+    tokens = {
+        "input": (usage.prompt_token_count or 0) if usage else 0,
+        "output": ((usage.candidates_token_count or 0) + (usage.thoughts_token_count or 0))
+        if usage
+        else 0,
+    }
+    tool_names = {t["name"] for t in TOOLS}
+    valid_parts = any(
+        (part.text and part.text.strip() and not part.thought)
+        or (
+            part.function_call
+            and part.function_call.name in tool_names
+            and isinstance(part.function_call.args, dict)
+        )
+        for part in parts
+    )
+    invalid_call = any(
+        part.function_call
+        and (part.function_call.name not in tool_names or not isinstance(part.function_call.args, dict))
+        for part in parts
+    )
+    refusal = blocked not in {"UNSPECIFIED", "BLOCKED_REASON_UNSPECIFIED"} or reason in {
+        "SAFETY",
+        "RECITATION",
+        "BLOCKLIST",
+        "PROHIBITED_CONTENT",
+        "SPII",
+        "IMAGE_SAFETY",
+        "IMAGE_PROHIBITED_CONTENT",
+        "IMAGE_RECITATION",
+    }
+    accepted = bool(
+        valid_parts
+        and not invalid_call
+        and not refusal
+        and reason not in {"MAX_TOKENS", "MALFORMED_FUNCTION_CALL", "UNEXPECTED_TOOL_CALL"}
+    )
+    return {
+        "attempt": attempt,
+        "finish_reason": reason,
+        "block_reason": blocked,
+        "response_id": reply.response_id,
+        "model_version": reply.model_version,
+        "max_output_tokens": output_limit,
+        "parts_count": len(parts),
+        "text_chars": sum(len(p.text or "") for p in parts if not p.thought),
+        "function_calls": [p.function_call.name for p in parts if p.function_call],
+        "usage": tokens,
+        "thought_tokens": (usage.thoughts_token_count or 0) if usage else 0,
+        "accepted": accepted,
+        "retryable": not accepted and not refusal,
+    }
 
 
 def tool(name, description, properties, required=()):
@@ -178,30 +250,48 @@ class Gemini:
             )
         return self._client
 
-    async def generate(self, history, context):
-        config = types.GenerateContentConfig(
-            system_instruction=SYSTEM + "\nCurrent project state:\n" + context,
-            tools=[types.Tool(function_declarations=[types.FunctionDeclaration(**t) for t in TOOLS])],
-            automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
-            thinking_config=types.ThinkingConfig(include_thoughts=False),
-            max_output_tokens=8192,
-        )
-        reply = await self.client.aio.models.generate_content(
-            model=self.s.model,
-            contents=[types.Content.model_validate(c) for c in history],
-            config=config,
-        )
-        if (
-            not reply.candidates
-            or not reply.candidates[0].content
-            or not reply.candidates[0].content.parts
-        ):
-            raise RuntimeError("Gemini returned no usable content; work is preserved and can be resumed")
-        usage = reply.usage_metadata
-        return reply.candidates[0].content.model_dump(mode="json", exclude_none=True), {
-            "input": usage.prompt_token_count or 0,
-            "output": (usage.candidates_token_count or 0) + (usage.thoughts_token_count or 0),
-        } if usage else {"input": 0, "output": 0}
+    async def generate(self, history, context, on_response=None):
+        # Only provider generation is retried. No tool or invalid partial reply enters history.
+        output_limit = self.s.model_output_tokens
+        total_usage = {"input": 0, "output": 0}
+        for attempt in range(1, self.s.model_response_attempts + 1):
+            config = types.GenerateContentConfig(
+                system_instruction=SYSTEM + "\nCurrent project state:\n" + context,
+                tools=[
+                    types.Tool(function_declarations=[types.FunctionDeclaration(**t) for t in TOOLS])
+                ],
+                automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
+                thinking_config=types.ThinkingConfig(include_thoughts=False),
+                max_output_tokens=output_limit,
+            )
+            reply = await self.client.aio.models.generate_content(
+                model=self.s.model,
+                contents=[types.Content.model_validate(c) for c in history],
+                config=config,
+            )
+            diagnostic = response_status(reply, attempt, output_limit)
+            diagnostic["will_retry"] = (
+                diagnostic["retryable"] and attempt < self.s.model_response_attempts
+            )
+            for key in total_usage:
+                total_usage[key] += diagnostic["usage"][key]
+            if on_response:
+                await on_response(diagnostic)
+            if diagnostic["accepted"]:
+                return reply.candidates[0].content.model_dump(
+                    mode="json", exclude_none=True
+                ), total_usage
+            logging.getLogger(__name__).warning("Gemini unusable response: %s", json.dumps(diagnostic))
+            if not diagnostic["will_retry"]:
+                raise ModelResponseError(
+                    f"Gemini : réponse inexploitable après {attempt} tentative(s) "
+                    f"(finish_reason={diagnostic['finish_reason']}, "
+                    f"block_reason={diagnostic['block_reason']}, "
+                    f"response_id={diagnostic['response_id']}). Historique conservé ; aucun outil de cette réponse exécuté."
+                )
+            if diagnostic["finish_reason"] == "MAX_TOKENS":
+                output_limit = min(output_limit * 2, 65_536)
+            await asyncio.sleep(attempt)
 
     async def summarize(self, history):
         response = await self.client.aio.models.generate_content(
