@@ -5,7 +5,7 @@ import time
 
 from . import files
 from .execution import Sandbox
-from .model import Gemini
+from .model import Gemini, ModelResponseError
 from .store import Store, uid
 
 
@@ -98,42 +98,6 @@ class Runtime:
                 return a["id"]
         raise ValueError(f"Unknown agent: {target}")
 
-    async def human_message(
-        self, pid, text, targets=None, channel="room", kind="message", reply_to=None
-    ):
-        # Only explicit, standalone operator commands bypass the model. Discussions
-        # of stopping (or quoted code containing STOP) remain ordinary messages.
-        command = re.sub(r"(?<!\w)@[\wÀ-ÿ-]+", "", text).strip()
-        stopping = re.fullmatch(r"/?(?:stop|pause|arrête|arrete|arrêtez|arretez)[.!\s]*", command, re.I)
-        if not stopping:
-            return self.message(pid, "human", text, targets, channel, kind, reply_to)
-        targeted = bool(targets or "@" in text or channel != "room")
-        m = self.message(
-            pid,
-            "human",
-            text,
-            targets or ([channel] if channel != "room" else []),
-            channel,
-            "control",
-            reply_to,
-            dispatch=False,
-        )
-        if targeted:
-            await self.stop_agents(pid, m["targets"], "pause")
-            scope = "Agents visés et leurs sous-agents en pause."
-        else:
-            await self.project_action(pid, "pause")
-            scope = "Projet et équipe en pause."
-        self.message(
-            pid,
-            "system",
-            scope + " Travail conservé ; utilisez Reprendre pour continuer.",
-            channel=channel,
-            kind="control",
-            dispatch=False,
-        )
-        return m
-
     def message(
         self,
         pid,
@@ -197,6 +161,8 @@ class Runtime:
         a = self.store.get(aid, "agent")
         p = self.store.get(a["project_id"], "project")
         if p["paused"] or a["status"] in {"closed", "paused", "waiting_human"}:
+            return
+        if a["status"] == "recovering" and a.get("retry_at", 0) > time.time():
             return
         task = self.tasks.get(aid)
         if not task or task.done():
@@ -287,7 +253,20 @@ class Runtime:
             return
         self.update_agent(aid, activity="Consolidation du contexte")
         # No trailing function-call pair is discarded: compression runs only between tool rounds.
-        summary, usage = await self.model.summarize(a["history"])
+        try:
+            summary, usage = await self.model.summarize(a["history"])
+        except ModelResponseError as exc:
+            self.account(a["project_id"], exc.diagnostic["usage"])
+            self.store.event(
+                a["project_id"],
+                "model.response",
+                {
+                    "agent_id": aid,
+                    "stage": "summary",
+                    **exc.diagnostic,
+                },
+            )
+            raise
         self.account(a["project_id"], usage)
         path = self.root / "history" / aid / f"{a['compactions']:04}.json"
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -325,6 +304,8 @@ class Runtime:
                     continue
                 self.intake(aid)
                 await self.compact(aid)
+                # A human message can arrive during the summary request.
+                self.intake(aid)
                 a = self.store.get(aid)
                 if not a["history"]:
                     return
@@ -345,7 +326,10 @@ class Runtime:
                             raise RuntimeError(reason)
 
                 response, _usage = await self.model.generate(
-                    a["history"], self.context(a), on_response=record_response
+                    a["history"],
+                    self.context(a),
+                    on_response=record_response,
+                    recovering=bool(a.get("provider_failures")),
                 )
                 calls = []
                 texts = []
@@ -354,7 +338,14 @@ class Runtime:
                         calls.append({"key": uid(), **part["function_call"]})
                     elif part.get("text") and not part.get("thought"):
                         texts.append(part["text"])
-                self.store.patch(aid, history=a["history"] + [response], pending=calls)
+                self.store.patch(
+                    aid,
+                    history=a["history"] + [response],
+                    pending=calls,
+                    provider_failures=0,
+                    retry_at=None,
+                    provider_incident=None,
+                )
                 if texts and calls:
                     channel = a.get("reply_channel", "room")
                     self.message(pid, aid, "\n".join(texts), channel=channel, kind="update")
@@ -363,6 +354,8 @@ class Runtime:
                     return
         except asyncio.CancelledError:
             raise
+        except ModelResponseError as exc:
+            self.defer_model_response(aid, exc)
         except Exception as exc:
             self.update_agent(
                 aid,
@@ -378,6 +371,51 @@ class Runtime:
                 targets=[parent] if parent and self.store.get(parent)["status"] != "closed" else [],
                 kind="error",
             )
+
+    def defer_model_response(self, aid, exc):
+        a = self.store.get(aid)
+        failures = a.get("provider_failures", 0) + 1
+        retryable = exc.diagnostic["retryable"]
+        delay = min(30 * 2 ** min(failures - 1, 4), 300)
+        retry_at = time.time() + delay if retryable else None
+        activity = (
+            f"Gemini : récupération automatique dans {delay} s, travail conservé"
+            if retryable
+            else "Gemini a bloqué la réponse ; demande à revoir"
+        )
+        self.update_agent(
+            aid,
+            status="recovering" if retryable else "paused",
+            activity=activity,
+            error=None,
+            provider_failures=failures,
+            retry_at=retry_at,
+            provider_incident=exc.diagnostic,
+        )
+        self.store.event(
+            a["project_id"],
+            "model.deferred",
+            {
+                "agent_id": aid,
+                "retry_at": retry_at,
+                "failures": failures,
+                "diagnostic": exc.diagnostic,
+            },
+        )
+        if failures == 1 or not retryable:
+            self.message(
+                a["project_id"],
+                "system",
+                f"{a['name']} : {activity}.",
+                channel=a.get("reply_channel", "room"),
+                kind="provider",
+                dispatch=False,
+            )
+
+    def retry_model_responses(self, pid):
+        for a in self.store.list("agent", pid):
+            if a["status"] == "recovering":
+                self.kick(a["id"])
 
     async def execute_pending(self, aid):
         a = self.store.get(aid)
@@ -759,7 +797,7 @@ class Runtime:
     async def start(self):
         # Restore the persisted loop and inbox. Never replay an uncertain shell command.
         for a in self.store.list("agent", limit=10000):
-            if a["status"] == "working" or self.store.inbox(a["id"]):
+            if a["status"] in {"working", "recovering"} or self.store.inbox(a["id"]):
                 self.kick(a["id"])
         self.monitor_task = asyncio.create_task(self.monitor())
 
@@ -768,6 +806,7 @@ class Runtime:
         while not self.closing:
             try:
                 for p in self.store.list("project"):
+                    self.retry_model_responses(p["id"])
                     for job in self.store.list("job", p["id"]):
                         if job["status"] in {"running", "starting"}:
                             await self.sync_job(job)

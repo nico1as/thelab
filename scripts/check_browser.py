@@ -36,7 +36,7 @@ async def main():
             stopped = (await client.get("/api/projects/" + p["id"])).json()
             assert stopped["project"]["paused"]
             assert all(a["status"] == "paused" for a in stopped["agents"])
-            assert any(m["kind"] == "control" for m in stopped["messages"])
+
             await page.locator("#message").fill(
                 "Nous commençons par examiner les données avant de modifier le modèle."
             )

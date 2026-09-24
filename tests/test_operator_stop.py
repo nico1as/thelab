@@ -29,8 +29,7 @@ async def test_stop_cancels_entire_team_and_survives_restart(team):
         r.update_agent(a["id"], status="working")
         r.tasks[a["id"]] = asyncio.create_task(asyncio.Event().wait())
     await asyncio.sleep(0)
-    result = await r.human_message(p["id"], "STOP!")
-    assert result["kind"] == "control"
+    await r.project_action(p["id"], "pause")
     assert r.store.get(p["id"])["paused"]
     assert all(t.cancelled() for t in r.tasks.values())
     assert all(a["status"] == "paused" and a["error"] is None for a in r.store.list("agent", p["id"]))
@@ -48,13 +47,9 @@ async def test_stop_cancels_entire_team_and_survives_restart(team):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("direct", [False, True])
-async def test_targeted_stop_includes_descendants_but_preserves_other_agents(team, direct):
+async def test_targeted_stop_includes_descendants_but_preserves_other_agents(team):
     r, p, child, grandchild, sibling = team
-    if direct:
-        await r.human_message(p["id"], "/stop", channel=child["id"])
-    else:
-        await r.human_message(p["id"], "@Maya STOP")
+    await r.agent_action(child["id"], "pause")
     assert r.store.get(child["id"])["status"] == "paused"
     assert r.store.get(grandchild["id"])["status"] == "paused"
     assert r.store.get(sibling["id"])["status"] == "idle"
@@ -64,11 +59,13 @@ async def test_targeted_stop_includes_descendants_but_preserves_other_agents(tea
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("text", ["Ne stoppe pas", "Que signifie STOP ?", "`STOP`", "print('STOP')"])
+@pytest.mark.parametrize(
+    "text", ["STOP", "/stop", "Ne stoppe pas", "Que signifie STOP ?", "`STOP`", "print('STOP')"]
+)
 async def test_stop_in_discussion_or_code_is_not_a_control(team, text):
     r, p, *_ = team
     r.store.patch(p["id"], paused=True)
-    result = await r.human_message(p["id"], text)
+    result = r.message(p["id"], "human", text)
     assert result["kind"] == "message"
     assert r.store.get(p["director"])["status"] == "idle"
     assert r.store.inbox(p["director"])[0]["id"] == result["id"]
@@ -79,9 +76,12 @@ def test_stop_api_routes_to_controller_without_model_call(tmp_path):
     with TestClient(app) as client:
         p = client.post("/api/projects", json={"name": "Stop API"}).json()
         url = "/api/projects/" + p["id"]
+        app.state.runtime.store.patch(p["id"], paused=True)
         response = client.post(url + "/messages", json={"text": "STOP"})
         assert response.status_code == 201
-        assert response.json()["kind"] == "control"
+        assert response.json()["kind"] == "message"
+        assert app.state.runtime.store.get(p["director"])["status"] == "idle"
+        assert client.post(url + "/pause").status_code == 200
         state = client.get(url).json()
         assert state["project"]["paused"]
         assert all(a["status"] == "paused" for a in state["agents"])
@@ -94,7 +94,7 @@ async def test_answer_after_stop_does_not_resume_agent(team):
     question = await r.tool(
         child["id"], "ask_human", {"question": "Quel format ?", "blocking": True}, uid()
     )
-    await r.human_message(p["id"], "STOP", channel=child["id"])
+    await r.agent_action(child["id"], "pause")
     await r.answer(question["question_id"], "JSON")
     assert r.store.get(child["id"])["status"] == "paused"
     assert not r.tasks

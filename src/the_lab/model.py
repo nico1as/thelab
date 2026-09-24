@@ -7,10 +7,34 @@ import logging
 import google.auth
 from google import genai
 from google.genai import types
+from pydantic import ValidationError
 
 
 class ModelResponseError(RuntimeError):
     """A provider reply was received but cannot safely advance the tool loop."""
+
+    def __init__(self, message, diagnostic):
+        super().__init__(message)
+        self.diagnostic = diagnostic
+
+
+def recovery_contents(history):
+    # A transient protocol instruction, never a replacement for the user's goal.
+    return [
+        *history,
+        {
+            "role": "user",
+            "parts": [
+                {
+                    "text": "Controller recovery notice: the previous provider response was empty or invalid and "
+                    "was discarded; none of its tools ran. Respond to the latest human messages using "
+                    "non-empty public text or a complete declared tool call with valid arguments. "
+                    "If no further action is needed, acknowledge that in text. Do not invent work to "
+                    "fill a response. Preserve the human's instructions, including requests to stop."
+                }
+            ],
+        },
+    ]
 
 
 def enum_value(value):
@@ -195,6 +219,8 @@ Human participation: questions like 'where is the file?' need a direct factual a
 Suggestions are hypotheses, not automatically orders. Explicit human decisions take priority; acknowledge
 and propagate relevant changes. Ask about consequential ambiguity. While an answer is pending, pursue only
 independent work. Never treat silence as consent. You are interruptible at tool boundaries.
+If the human asks you to stop, acknowledge it and reach a safe stopping point; do not start
+unrelated work. Give a brief explicit response even when there is nothing left to do.
 
 Collaboration: use the shared room for useful discoveries, disagreements and coordination; notify relevant
 colleagues. Do not manufacture debates or spawn merely to meet a quota. Delegate independent useful work.
@@ -250,7 +276,7 @@ class Gemini:
             )
         return self._client
 
-    async def generate(self, history, context, on_response=None):
+    async def generate(self, history, context, on_response=None, recovering=False):
         # Only provider generation is retried. No tool or invalid partial reply enters history.
         output_limit = self.s.model_output_tokens
         total_usage = {"input": 0, "output": 0}
@@ -264,12 +290,20 @@ class Gemini:
                 thinking_config=types.ThinkingConfig(include_thoughts=False),
                 max_output_tokens=output_limit,
             )
-            reply = await self.client.aio.models.generate_content(
-                model=self.s.model,
-                contents=[types.Content.model_validate(c) for c in history],
-                config=config,
-            )
-            diagnostic = response_status(reply, attempt, output_limit)
+            contents = recovery_contents(history) if recovering or attempt > 1 else history
+            validated = [types.Content.model_validate(c) for c in contents]
+            try:
+                reply = await self.client.aio.models.generate_content(
+                    model=self.s.model,
+                    contents=validated,
+                    config=config,
+                )
+                diagnostic = response_status(reply, attempt, output_limit)
+            except (json.JSONDecodeError, ValidationError):
+                # SDK decoding can fail before a usable response object exists.
+                # Do not log the malformed body, which may contain project content.
+                diagnostic = response_status(types.GenerateContentResponse(), attempt, output_limit)
+                diagnostic.update(finish_reason="INVALID_RESPONSE", usage_known=False)
             diagnostic["will_retry"] = (
                 diagnostic["retryable"] and attempt < self.s.model_response_attempts
             )
@@ -287,7 +321,8 @@ class Gemini:
                     f"Gemini : réponse inexploitable après {attempt} tentative(s) "
                     f"(finish_reason={diagnostic['finish_reason']}, "
                     f"block_reason={diagnostic['block_reason']}, "
-                    f"response_id={diagnostic['response_id']}). Historique conservé ; aucun outil de cette réponse exécuté."
+                    f"response_id={diagnostic['response_id']}). Historique conservé ; aucun outil de cette réponse exécuté.",
+                    diagnostic,
                 )
             if diagnostic["finish_reason"] == "MAX_TOKENS":
                 output_limit = min(output_limit * 2, 65_536)
@@ -304,13 +339,10 @@ class Gemini:
                 max_output_tokens=3500, thinking_config=types.ThinkingConfig(include_thoughts=False)
             ),
         )
-        if not response.text:
-            raise RuntimeError("Context summarization returned empty; original history retained")
-        u = response.usage_metadata
-        return response.text, {
-            "input": u.prompt_token_count or 0,
-            "output": (u.candidates_token_count or 0) + (u.thoughts_token_count or 0),
-        }
+        diagnostic = response_status(response, 1, 3500)
+        if not diagnostic["accepted"] or not (response.text or "").strip():
+            raise ModelResponseError("Gemini : résumé inexploitable ; historique conservé", diagnostic)
+        return response.text, diagnostic["usage"]
 
     async def search(self, query):
         response = await self.client.aio.models.generate_content(

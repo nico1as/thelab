@@ -15,6 +15,7 @@ const state = {
 };
 const labels = {
     working: 'En cours',
+    recovering: 'Récupération Gemini',
     idle: 'Disponible',
     waiting_team: 'Attend l’équipe',
     waiting_human: 'Vous attend',
@@ -143,7 +144,8 @@ function render() {
     $('#room-subtitle').textContent = direct ? 'Posez une question, partagez une piste ou réorientez son travail.' : 'Partagez vos idées. Confrontez les pistes. Décidez ensemble.';
     $('#back-room').classList.toggle('hidden', !direct);
     const active = agents.filter(a => a.status === 'working').length;
-    $('#project-status').textContent = p.paused ? 'Projet en pause' : active ? `${active} agent${active>1?'s':''} en cours` : 'À votre rythme';
+    const recovering = agents.filter(a => a.status === 'recovering').length;
+    $('#project-status').textContent = p.paused ? 'Projet en pause' : active ? `${active} agent${active>1?'s':''} en cours` : recovering ? `${recovering} agent${recovering>1?'s':''} en récupération Gemini` : 'À votre rythme';
     $('#project-status').classList.toggle('paused', p.paused);
     $('#message').disabled = false;
     $('#send').disabled = false;
@@ -203,7 +205,7 @@ function renderMessage(m) {
 }
 
 function renderAgent(a) {
-    const dot = a.status === 'working' ? 'working-dot' : a.status === 'failed' ? 'failed-dot' : a.status.startsWith('waiting') ? 'waiting-dot' : '';
+    const dot = a.status === 'working' ? 'working-dot' : a.status === 'failed' ? 'failed-dot' : a.status.startsWith('waiting') || a.status === 'recovering' ? 'waiting-dot' : '';
     return `<div class="agent-card ${state.channel===a.id?'selected':''}"><button class="agent-main" data-agent="${a.id}">${avatar(a.id)}<div><strong>${esc(a.name)}</strong><small>${labels[a.status]||a.status}${a.parent?' · avec '+esc(name(a.parent)):''}</small></div><span class="dot ${dot}"></span></button><p class="agent-activity" title="${esc(a.error||a.activity)}">${esc(a.error||a.activity)}</p><div class="agent-actions"><button data-agent-info="${a.id}">Mission</button><button data-rename="${a.id}">Renommer</button>${a.status==='closed'?'':`<button data-agent-action="${['paused','failed'].includes(a.status)?'resume':'pause'}" data-id="${a.id}">${['paused','failed'].includes(a.status)?'Reprendre':'Pause'}</button>${a.parent?`<button data-agent-action="close" data-id="${a.id}">Clore</button>`:''}`}</div></div>`;
 }
 
@@ -411,10 +413,8 @@ $('#stop').addEventListener('click', async () => {
     if (!state.pid) return;
     $('#stop').disabled = true;
     try {
-        await api(`/projects/${state.pid}/messages`, 'POST', {
-            text: 'STOP', channel: state.channel,
-            targets: state.channel === 'room' ? [] : [state.channel]
-        });
+        await api(state.channel === 'room' ? `/projects/${state.pid}/pause` : `/agents/${state.channel}/pause`, 'POST');
+        toast('Arrêt explicite demandé. Travail conservé.');
         await refresh();
     } catch (err) {
         toast(err.message);

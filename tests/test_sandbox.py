@@ -104,7 +104,7 @@ async def test_operator_stop_terminates_real_child_command(tmp_path):
         jid = result["job_id"]
         runtime.tasks[child["id"]] = asyncio.create_task(asyncio.Event().wait())
         await asyncio.sleep(0)
-        await runtime.human_message(pid, "STOP")
+        await runtime.project_action(pid, "pause")
         for _ in range(60):
             state = await runtime.sync_job(runtime.store.get(jid))
             if state["status"] == "stopped":
