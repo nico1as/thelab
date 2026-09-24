@@ -31,6 +31,7 @@ L’application écoute uniquement sur loopback. Pour y accéder depuis un autre
 - Choisir **Idée** pour proposer une piste, **Décision** pour enregistrer une orientation dans `DECISIONS.md`.
 - Répondre aux questions des agents dans les cartes dédiées. Une question bloquante attend une réponse explicite ; les autres agents continuent.
 - Un message comme `STOP` ou `@Maya STOP` reste une instruction à interpréter par l’agent, qui peut terminer son opération en cours avant de s’arrêter. Le bouton **■ Stop** est le contrôle immédiat : pause de toute l’équipe depuis le salon, ou de l’agent et de ses descendants depuis sa conversation. La reprise après ce bouton est explicite.
+- Après l’arrêt, le bouton devient **▶ Reprendre**. Une pause globale se reprend au niveau du projet, y compris depuis une carte d’agent ; une pause locale reprend l’agent et ses sous-agents. Les questions bloquantes et les limites du projet restent respectées.
 - Ouvrir **Activité** pour voir les commandes, leurs sorties réelles et leurs codes de retour. Un terminal permet d’envoyer du texte au processus ou de l’arrêter.
 - Ouvrir **Mémoire** pour lire et modifier les documents. L’éditeur refuse d’écraser un fichier modifié depuis son ouverture.
 - Les limites et la reprise restent disponibles dans les réglages, y compris après un échec. Un agent terminé reste consultable ; son parent ou l’humain peut le clore.

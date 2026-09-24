@@ -11,7 +11,8 @@ const state = {
     health: null,
     terminal: null,
     editor: null,
-    archived: false
+    archived: false,
+    controlBusy: false
 };
 const labels = {
     working: 'En cours',
@@ -72,6 +73,14 @@ async function api(path, method = 'GET', body) {
 
 function agent(id) {
     return state.data?.agents.find(a => a.id === id)
+}
+
+function chatControl() {
+    const p = state.data.project;
+    const a = agent(state.channel === 'room' ? p.director : state.channel);
+    if (p.paused) return {path: `/projects/${state.pid}/resume`, resume: true, title: 'Reprendre toute l’équipe'};
+    if (a && ['paused', 'failed'].includes(a.status)) return {path: `/agents/${a.id}/resume`, resume: true, title: 'Reprendre cet agent et ses sous-agents'};
+    return {path: state.channel === 'room' ? `/projects/${state.pid}/pause` : `/agents/${state.channel}/pause`, resume: false, title: state.channel === 'room' ? 'Mettre toute l’équipe en pause' : 'Mettre cet agent et ses sous-agents en pause'};
 }
 
 function name(id) {
@@ -149,8 +158,10 @@ function render() {
     $('#project-status').classList.toggle('paused', p.paused);
     $('#message').disabled = false;
     $('#send').disabled = false;
-    $('#stop').disabled = false;
-    $('#stop').title = state.channel === 'room' ? 'Mettre toute l’équipe en pause' : 'Mettre cet agent et ses sous-agents en pause';
+    const control = chatControl();
+    $('#stop').disabled = state.controlBusy || colleague?.status === 'closed';
+    $('#stop').title = control.title;
+    $('#stop').textContent = control.resume ? '▶ Reprendre' : '■ Stop';
     $('#routing-hint').textContent = direct ? `Message direct à ${colleague?.name}` : 'Sans @mention, le directeur vous répond dans le salon.';
     $('#running-count').textContent = jobs.filter(j => ['starting', 'running'].includes(j.status)).length || '';
     $('#budget-label').textContent = `${bytes(p.disk_used)} / ${bytes(p.disk_bytes)} · ${p.cost===null?'Coût non chiffré':'$'+p.cost.toFixed(2)} / $${p.budget_usd}`;
@@ -206,7 +217,7 @@ function renderMessage(m) {
 
 function renderAgent(a) {
     const dot = a.status === 'working' ? 'working-dot' : a.status === 'failed' ? 'failed-dot' : a.status.startsWith('waiting') || a.status === 'recovering' ? 'waiting-dot' : '';
-    return `<div class="agent-card ${state.channel===a.id?'selected':''}"><button class="agent-main" data-agent="${a.id}">${avatar(a.id)}<div><strong>${esc(a.name)}</strong><small>${labels[a.status]||a.status}${a.parent?' · avec '+esc(name(a.parent)):''}</small></div><span class="dot ${dot}"></span></button><p class="agent-activity" title="${esc(a.error||a.activity)}">${esc(a.error||a.activity)}</p><div class="agent-actions"><button data-agent-info="${a.id}">Mission</button><button data-rename="${a.id}">Renommer</button>${a.status==='closed'?'':`<button data-agent-action="${['paused','failed'].includes(a.status)?'resume':'pause'}" data-id="${a.id}">${['paused','failed'].includes(a.status)?'Reprendre':'Pause'}</button>${a.parent?`<button data-agent-action="close" data-id="${a.id}">Clore</button>`:''}`}</div></div>`;
+    return `<div class="agent-card ${state.channel===a.id?'selected':''}"><button class="agent-main" data-agent="${a.id}">${avatar(a.id)}<div><strong>${esc(a.name)}</strong><small>${labels[a.status]||a.status}${a.parent?' · avec '+esc(name(a.parent)):''}</small></div><span class="dot ${dot}"></span></button><p class="agent-activity" title="${esc(a.error||a.activity)}">${esc(a.error||a.activity)}</p><div class="agent-actions"><button data-agent-info="${a.id}">Mission</button><button data-rename="${a.id}">Renommer</button>${a.status==='closed'?'':`<button data-agent-action="${state.data.project.paused || ['paused','failed'].includes(a.status)?'resume':'pause'}" data-id="${a.id}">${state.data.project.paused?'Reprendre le projet':['paused','failed'].includes(a.status)?'Reprendre':'Pause'}</button>${a.parent?`<button data-agent-action="close" data-id="${a.id}">Clore</button>`:''}`}</div></div>`;
 }
 
 function renderReply() {
@@ -410,15 +421,18 @@ document.addEventListener('click', async e => {
     }
 });
 $('#stop').addEventListener('click', async () => {
-    if (!state.pid) return;
+    if (!state.pid || state.controlBusy) return;
+    const control = chatControl();
+    state.controlBusy = true;
     $('#stop').disabled = true;
     try {
-        await api(state.channel === 'room' ? `/projects/${state.pid}/pause` : `/agents/${state.channel}/pause`, 'POST');
-        toast('Arrêt explicite demandé. Travail conservé.');
+        await api(control.path, 'POST');
+        toast(control.resume ? 'Reprise demandée.' : 'Arrêt explicite demandé. Travail conservé.');
         await refresh();
     } catch (err) {
         toast(err.message);
     } finally {
+        state.controlBusy = false;
         $('#stop').disabled = false;
     }
 });

@@ -8,6 +8,10 @@ from pathlib import Path
 import httpx
 from playwright.async_api import async_playwright, expect
 
+from the_lab.config import Settings
+from the_lab.runtime import Runtime
+from the_lab.store import uid
+
 
 async def main():
     project_name = "Validation interface " + str(int(time.time()))
@@ -36,6 +40,29 @@ async def main():
             stopped = (await client.get("/api/projects/" + p["id"])).json()
             assert stopped["project"]["paused"]
             assert all(a["status"] == "paused" for a in stopped["agents"])
+            await expect(page.locator("#stop")).to_have_text("▶ Reprendre")
+            # A real blocking question keeps this UI test independent of paid
+            # generation, while exercising the actual resume endpoint and state.
+            runtime = Runtime(Settings())
+            try:
+                await runtime.tool(
+                    p["director"],
+                    "ask_human",
+                    {
+                        "question": "Question de validation du contrôle de reprise",
+                        "blocking": True,
+                    },
+                    uid(),
+                )
+            finally:
+                await runtime.close()
+            await page.locator("#stop").click()
+            await expect(page.locator("#stop")).to_have_text("■ Stop")
+            resumed = (await client.get("/api/projects/" + p["id"])).json()
+            assert not resumed["project"]["paused"]
+            assert resumed["agents"][0]["status"] == "waiting_human"
+            await page.locator("#stop").click()
+            await expect(page.locator("#project-status")).to_have_text("Projet en pause")
 
             await page.locator("#message").fill(
                 "Nous commençons par examiner les données avant de modifier le modèle."
@@ -71,6 +98,7 @@ async def main():
                     {
                         "page_errors": errors,
                         "stop_control": True,
+                        "resume_control": True,
                         "decision_saved": True,
                         "memory_edit": True,
                         "budgets_editable": True,

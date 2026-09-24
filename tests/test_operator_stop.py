@@ -98,3 +98,57 @@ async def test_answer_after_stop_does_not_resume_agent(team):
     await r.answer(question["question_id"], "JSON")
     assert r.store.get(child["id"])["status"] == "paused"
     assert not r.tasks
+
+
+@pytest.mark.asyncio
+async def test_agent_resume_releases_global_stop_and_schedules_team(team):
+    r, p, *_ = team
+    await r.project_action(p["id"], "pause")
+    # Reproduce enco: an earlier resume left the director idle under a global pause.
+    r.store.patch(p["director"], status="idle")
+    r.message(p["id"], "human", "Reprends", targets=[p["director"]])
+    await r.agent_action(p["director"], "resume")
+    try:
+        assert not r.store.get(p["id"])["paused"]
+        assert set(r.tasks) == {a["id"] for a in r.store.list("agent", p["id"])}
+        assert all(not task.done() for task in r.tasks.values())
+        assert all(a["status"] == "idle" for a in r.store.list("agent", p["id"]))
+    finally:
+        # Cancel before the scheduled loops execute: no synthetic or paid model call.
+        await r.project_action(p["id"], "pause")
+
+
+@pytest.mark.asyncio
+async def test_scoped_resume_restarts_descendants_once_and_preserves_siblings(team):
+    r, p, child, grandchild, sibling = team
+    await r.agent_action(child["id"], "pause")
+    await r.agent_action(child["id"], "resume")
+    try:
+        assert set(r.tasks) == {child["id"], grandchild["id"]}
+        assert len(r.store.inbox(child["id"])) == 1
+        assert len(r.store.inbox(grandchild["id"])) == 1
+        assert not r.store.inbox(sibling["id"])
+    finally:
+        await r.project_action(p["id"], "pause")
+
+
+@pytest.mark.asyncio
+async def test_project_resume_does_not_duplicate_descendant_resume_messages(team):
+    r, p, *_ = team
+    await r.project_action(p["id"], "pause")
+    await r.project_action(p["id"], "resume")
+    try:
+        assert all(len(r.store.inbox(a["id"])) == 1 for a in r.store.list("agent", p["id"]))
+    finally:
+        await r.project_action(p["id"], "pause")
+
+
+@pytest.mark.asyncio
+async def test_resume_budget_error_keeps_project_paused(team):
+    r, p, *_ = team
+    await r.project_action(p["id"], "pause")
+    r.store.patch(p["id"], disk_used=6_000_000_000)
+    with pytest.raises(ValueError):
+        await r.agent_action(p["director"], "resume")
+    assert r.store.get(p["id"])["paused"]
+    assert not r.tasks

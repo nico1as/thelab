@@ -711,6 +711,13 @@ class Runtime:
         if action == "resume":
             if a["status"] == "closed":
                 raise ValueError("Closed agents retain history; create a new colleague to continue")
+            if self.store.get(a["project_id"])["paused"]:
+                # A project-wide stop must be released before any colleague can
+                # run. The UI labels this action as resuming the project.
+                await self.project_action(a["project_id"], "resume")
+                return
+            if reason := self.budget_reason(a["project_id"]):
+                raise ValueError(reason)
             if any(
                 q["agent_id"] == aid and q["status"] == "open" and q["blocking"]
                 for q in self.store.list("question", a["project_id"])
@@ -719,13 +726,16 @@ class Runtime:
                     aid, status="waiting_human", activity="Attend votre réponse", error=None
                 )
                 return
-            self.update_agent(aid, status="idle", error=None)
+            self.update_agent(aid, status="idle", activity="Reprise demandée", error=None)
             self.message(
                 a["project_id"],
                 "human",
                 "Reprends ta mission depuis l’état réel. Inspecte les travaux interrompus avant toute relance.",
                 targets=[aid],
             )
+            for child in self.store.list("agent", a["project_id"]):
+                if child.get("parent") == aid and child["status"] in {"paused", "failed"}:
+                    await self.agent_action(child["id"], "resume")
             return
         if action not in {"pause", "close"}:
             raise ValueError("Unknown action")
@@ -783,7 +793,9 @@ class Runtime:
             if reason := self.budget_reason(pid):
                 raise ValueError(reason)
             self.store.patch(pid, paused=False)
-            for a in self.store.list("agent", pid):
+            for entry in self.store.list("agent", pid):
+                # A parent's resume can already have resumed its descendants.
+                a = self.store.get(entry["id"])
                 if a["status"] in {"paused", "failed"}:
                     await self.agent_action(a["id"], "resume")
                 elif self.store.inbox(a["id"]):
