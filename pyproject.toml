@@ -1,0 +1,31 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "the-lab-io"
+version = "0.2.0"
+description = "A shared workspace for humans and persistent AI collaborators"
+requires-python = ">=3.11"
+dependencies = ["fastapi>=0.115,<1", "uvicorn>=0.30,<1", "google-genai>=2.24,<3", "docker>=7,<8", "pydantic-settings>=2,<3"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pytest-asyncio>=0.24", "httpx>=0.28", "ruff>=0.12", "playwright>=1.50"]
+
+[project.scripts]
+the-lab = "the_lab.__main__:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/the_lab"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+pythonpath = ["src"]
+testpaths = ["tests"]
+markers = ["integration: real container execution", "live: real paid Gemini API"]
+
+[tool.ruff]
+line-length = 105
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]

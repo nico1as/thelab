@@ -1,0 +1,33 @@
+# Validation de la première tranche
+
+Vérifications effectuées le 24 septembre 2026, sur cette machine, avec Gemini 2.5 Pro / Vertex AI `europe-west4` et Podman rootless. Aucune réponse fournisseur, commande ou conversation de démonstration n’a été simulée.
+
+## Contrats techniques
+
+- 12 tests de stockage, routage, décisions, questions humaines, édition et reprise : réussis.
+- 1 scénario d’intégration conteneur : réussi. Erreur d’import Python, commande corrigée, fichier réel sur disque, reconnexion avec un nouvel adaptateur, non-répétition d’un job existant, arrêt, timeout, installation réelle de `six`, téléchargement HTTPS et déplacement depuis `/tmp`, puis import dans une autre commande.
+- Ruff : vérification réussie. Deux avertissements de dépréciation proviennent des dépendances de test / du SDK avec Python 3.14 ; aucun échec associé.
+
+## Interface réelle
+
+Chrome a vérifié création de projet, message humain à droite, décision inscrite dans le fichier mémoire, édition du document, changement des limites et suppression effective du dossier. Aucun `pageerror`, aucun débordement horizontal à 390 px. Captures dans `artifacts/`.
+
+Un second passage sur le projet Gemini réel a affiché la sortie `3 passed` dans le terminal, ouvert l’équipe sur mobile puis une conversation directe avec le directeur. Celui-ci a répondu à la question sur l’emplacement de `normalize.py`. Aucun `pageerror` sur ce parcours. Captures : `live-room.png`, `live-terminal.png`, `live-direct-mobile.png`.
+
+## Parcours Gemini et sous-agent
+
+Projet conservé : **Atelier · validation réelle**, ID `13499dc9cc034411`.
+
+Le directeur a posé une question bloquante sur le traitement des accents. La réponse a été livrée ; Maya a été créée pour écrire `normalize.py`, pendant que le directeur écrivait `test_normalize.py`. Une mention humaine adressée à Maya pendant son travail a été prise en compte. Le directeur a exécuté `pytest` dans la sandbox : **3 tests réussis**, puis écrit `STATE.md`, récupéré le résultat et fermé Maya.
+
+Preuve de commande : `j57bf534433344bad`. Sortie réelle dans `data/runtime/13499dc9cc034411/j57bf534433344bad/output.log`. Résumé du parcours dans `artifacts/live-result.json`. Coût estimé de ce parcours : **0,11625 USD**, avec les tarifs locaux configurés.
+
+Limite observée : la consigne accessoire d’échanger sur la version Python n’a pas été suivie. Ce scénario établit la délégation, l’intervention humaine, la livraison du résultat et l’exécution des tests ; il n’établit pas la qualité d’un débat autonome ni le respect exhaustif d’une consigne complexe.
+
+## Redémarrage réel du contrôleur
+
+Un second serveur de test sur le port 8002 a été arrêté après création de `resume.py` et ouverture d’une question bloquante. Après redémarrage du processus, le même identifiant de question et le fichier étaient présents. La réponse humaine a relancé la session Gemini, puis une commande réelle a produit `resume proof`. Le serveur et le conteneur de test ont ensuite été arrêtés ; les preuves sont conservées dans `artifacts/restart-result.json` et le dossier indiqué dans ce fichier. Coût estimé : **0,0358475 USD**.
+
+## Ce qui n’est pas démontré
+
+Pas de validation sur 72 heures, d’évaluation répétée de la compression de contexte, de benchmark comparatif avec Codex/Claude, d’entraînement GPU ou de collaboration sur des modifications concurrentes complexes. Les tests réussis ci-dessus ne doivent pas être présentés comme ces garanties.

@@ -1,0 +1,88 @@
+# THE LAB
+
+Un atelier de travail partagé entre l’humain et des agents généralistes. Le salon est le point d’entrée : on propose, on questionne, on confronte les résultats et on décide ensemble.
+
+Cette V2 est indépendante de `vla-autolab`. Pas de migration des anciens projets, de MLflow, d’ADK, de service de messagerie ou d’exécution simulée. Le fournisseur initial est Gemini sur Vertex AI ; le code ne délègue rien à Codex.
+
+## Démarrage
+
+Prérequis : Python 3.11+, `uv`, Docker ou Podman avec socket compatible Docker, accès Vertex AI et ADC sur le contrôleur.
+
+```bash
+cd /home/nico/_N/thelab/the-lab-io
+uv sync --frozen --extra dev
+cp .env.example .env  # seulement à la première installation ; préserver une configuration existante
+docker build -f Dockerfile.sandbox -t the-lab-sandbox:local .
+# Renseigner .env : ADC, projet/région/modèle, socket et image du conteneur.
+uv run --frozen the-lab --port 8001
+```
+
+Ouvrir **http://127.0.0.1:8001**. Une configuration locale est déjà préparée sur la machine de développement ; son fichier `.env` est ignoré par Git. Les identifiants ADC restent dans leur emplacement d’origine et ne sont jamais montés dans la sandbox.
+
+Avec Podman rootless : `LAB_USERNS=keep-id`, `LAB_SELINUX=true` si nécessaire, et le socket de votre service Podman dans `LAB_DOCKER_HOST`. Le service de conteneurs doit pouvoir accéder aux chemins absolus du dossier `data`.
+
+L’application écoute uniquement sur loopback. Pour y accéder depuis un autre ordinateur, utiliser un tunnel SSH. Elle n’a pas encore d’authentification multiutilisateur et ne doit pas être exposée directement sur Internet.
+
+## Collaborer
+
+- Créer un projet avec son objectif. Le directeur commence à travailler avec de vrais outils.
+- Écrire dans le salon : sans mention, le message est livré au directeur. `@Maya` livre le message à Maya, où que soit la mention dans le texte. `@all` livre explicitement à tous les agents ouverts.
+- Cliquer sur un agent pour ouvrir une conversation directe. Les autres agents ne reçoivent pas automatiquement cet échange.
+- Choisir **Idée** pour proposer une piste, **Décision** pour enregistrer une orientation dans `DECISIONS.md`.
+- Répondre aux questions des agents dans les cartes dédiées. Une question bloquante attend une réponse explicite ; les autres agents continuent.
+- Ouvrir **Activité** pour voir les commandes, leurs sorties réelles et leurs codes de retour. Un terminal permet d’envoyer du texte au processus ou de l’arrêter.
+- Ouvrir **Mémoire** pour lire et modifier les documents. L’éditeur refuse d’écraser un fichier modifié depuis son ouverture.
+- Les limites et la reprise restent disponibles dans les réglages, y compris après un échec. Un agent terminé reste consultable ; son parent ou l’humain peut le clore.
+
+## Ce qui persiste
+
+```text
+data/
+  control.sqlite              état opérationnel, messages, livraison, sessions et événements
+  projects/<id>/              le vrai dossier monté en /project dans la sandbox
+    OBJECTIVE.md
+    STATE.md
+    DECISIONS.md
+    notes/                    créé selon les besoins du projet
+    ...                       code, tests, données, résultats
+    .thelab/                  environnement Python partagé, home, temporaire
+  runtime/<id>/<job>/          état et sortie de chaque commande
+  history/<agent>/             historiques originaux avant compression
+```
+
+Les fichiers du projet ne sont pas une synchronisation différée : le conteneur travaille sur le même dossier monté. Les documents de mémoire sont relus à chaque appel du modèle. Les discussions et hypothèses pertinentes doivent être consolidées dans ces fichiers ; toute la conversation n’est pas réinjectée à tous les agents.
+
+## Exécution et reprise
+
+Un conteneur persiste par projet. Chaque commande reçoit un processus supervisé, un PTY et un groupe de processus propres. Le répertoire de travail est explicite ; `cd` et les variables shell ne survivent pas à une commande, contrairement aux fichiers et à l’environnement Python partagé. `/tmp` est un dossier du projet, sans petit tmpfs supplémentaire.
+
+Une commande avec `timeout=0` peut rester active comme service ou entraînement. Elle survit au redémarrage du contrôleur, tant que le conteneur reste vivant. Le superviseur ne relance jamais automatiquement une commande interrompue. Lorsqu’une action a un résultat incertain après crash, l’agent doit inspecter le travail avant de la retenter. Pause/fermeture d’un agent arrête aussi ses commandes et ses descendants.
+
+Les messages sont stockés avant leur livraison. Leur consommation et leur insertion dans le contexte ont lieu dans une même transaction. Les interventions sont prises en compte entre les appels d’outils ; elles n’interrompent pas instantanément une requête modèle déjà en cours. Une réponse reçue pendant une attente de commande rend la main à l’agent.
+
+La compression crée un résumé factuel via Gemini et conserve l’historique original. Les décisions humaines, questions ouvertes, fichiers et travaux en cours sont fournis séparément du résumé. Ce mécanisme est implémenté ; la rétention de connaissances sur plusieurs jours reste à évaluer.
+
+## Limites explicites de cette première tranche
+
+- Workspace partagé, sans fusion automatique de worktrees. Les agents doivent se répartir les fichiers. L’édition textuelle exacte détecte certains conflits ; elle ne protège pas contre toutes les courses avec des commandes shell concurrentes.
+- Le terminal affiche le flux réel et accepte des entrées, mais n’est pas un émulateur complet pour les applications plein écran.
+- Les services sont supervisés ; il n’y a pas encore de proxy de prévisualisation HTTP, de navigateur intégré aux outils agent, ni d’ordonnanceur GPU.
+- Budget initial : 30 USD, tokens sans plafond, stockage global de 5 Go. Le coût est une estimation avec tarifs configurés, pas une facture fournisseur. Sans tarifs, l’interface l’indique et ne prétend pas appliquer le plafond financier. Le contrôle du disque est périodique, pas un quota noyau dur.
+- Les statistiques de fichiers mesurent les changements du projet pendant une période de travail : des changements concurrents peuvent être comptés dans plusieurs bilans. Une validation référencée signifie que des commandes ont réussi, pas que le résultat est scientifiquement prouvé.
+- Pas de push Git distant, de compatibilité avec les anciennes bases, ni de promesse d’autonomie validée sur 72 heures.
+
+## Vérification
+
+```bash
+uv run --frozen --extra dev pytest -q
+LAB_CONTAINER_TESTS=1 uv run --frozen --extra dev pytest tests/test_sandbox.py -q
+# Serveur lancé sur 8001, Chrome présent :
+uv run --frozen --extra dev python scripts/check_browser.py
+# Consomme de vrais appels Vertex AI ; conserve son projet pour inspection :
+uv run --frozen --extra dev python scripts/check_live.py
+uv run --frozen --extra dev python scripts/check_resume.py
+```
+
+Les tests de stockage/routage n’utilisent pas de faux modèle. Le test de conteneur est ignoré sans activation explicite. Le parcours live utilise réellement l’API, les agents et le conteneur ; aucun succès fournisseur n’est simulé.
+
+Voir [les choix d’architecture](docs/architecture.md) et [les validations effectuées](docs/validation.md).

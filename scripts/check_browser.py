@@ -1,0 +1,75 @@
+"""Exercise the actual local UI/API and save screenshots. No mocked responses."""
+
+import asyncio
+import json
+import time
+from pathlib import Path
+
+import httpx
+from playwright.async_api import async_playwright, expect
+
+
+async def main():
+    project_name = "Validation interface " + str(int(time.time()))
+    folder = Path("artifacts")
+    folder.mkdir(exist_ok=True)
+    async with httpx.AsyncClient(base_url="http://127.0.0.1:8001") as client:
+        async with async_playwright() as pw:
+            browser = await pw.chromium.launch(
+                executable_path="/usr/bin/google-chrome", args=["--no-sandbox"]
+            )
+            page = await browser.new_page(viewport={"width": 1512, "height": 982})
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            await page.goto("http://127.0.0.1:8001")
+            await page.screenshot(path=str(folder / "welcome-desktop.png"))
+            await page.locator(".new-project").click()
+            await page.locator("#create-form input[name=name]").fill(project_name)
+            await page.locator("#create-form button[type=submit]").click()
+            await expect(page.locator("#project-name")).to_have_text(project_name)
+            projects = (await client.get("/api/projects")).json()
+            p = next(p for p in projects if p["name"] == project_name)
+            await client.post("/api/projects/" + p["id"] + "/pause")
+            await page.locator("#message").fill(
+                "Nous commençons par examiner les données avant de modifier le modèle."
+            )
+            await page.locator("[data-kind=decision]").click()
+            await page.locator("#send").click()
+            await expect(page.locator(".message.human")).to_contain_text("examiner les données")
+            await page.locator("[data-action=memory]").click()
+            await page.locator('[data-file="DECISIONS.md"]').click()
+            await expect(page.locator("#file-editor")).to_contain_text("examiner les données")
+            await page.locator("#file-editor").fill("# Décisions\n\nExaminer les données.\n")
+            await page.locator("[data-action=save-file]").click()
+            await page.locator("#drawer [data-close]").click()
+            await page.get_by_role("button", name="Réglages du projet").click()
+            await page.locator("#budget-usd").fill("50")
+            await page.locator("#budget-disk").fill("10")
+            await page.locator("#budget-form button[type=submit]").click()
+            await page.locator("#settings-dialog [data-close]").click()
+            assert (await client.get("/api/projects/" + p["id"])).json()["project"][
+                "disk_bytes"
+            ] == 10_000_000_000
+            await page.screenshot(path=str(folder / "workspace-desktop.png"))
+            await page.set_viewport_size({"width": 390, "height": 844})
+            await page.screenshot(path=str(folder / "workspace-mobile.png"))
+            assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            assert not errors, errors
+            await client.delete("/api/projects/" + p["id"], params={"confirm": p["name"]})
+            assert (await client.get("/api/projects/" + p["id"])).status_code == 404
+            print(
+                json.dumps(
+                    {
+                        "page_errors": errors,
+                        "decision_saved": True,
+                        "memory_edit": True,
+                        "budgets_editable": True,
+                        "mobile_overflow": False,
+                        "disk_deletion": True,
+                    }
+                )
+            )
+            await browser.close()
+
+
+asyncio.run(main())
