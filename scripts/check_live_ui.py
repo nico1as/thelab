@@ -34,7 +34,7 @@ async def main():
             aid = d["project"]["director"]
             await page.locator('#drawer [data-agent="' + aid + '"]').click()
             await expect(page.locator("#drawer")).not_to_be_visible()
-            await expect(page.locator("#room-title")).to_have_text("Avec Directeur")
+            await expect(page.locator("#room-title")).to_have_text("With Directeur")
             await page.locator("#message").fill(
                 "Où as-tu mis normalize.py ? Réponds brièvement avec son emplacement, sans modifier de fichier."
             )

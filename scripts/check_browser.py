@@ -26,6 +26,8 @@ async def main():
             errors = []
             page.on("pageerror", lambda error: errors.append(str(error)))
             await page.goto("http://127.0.0.1:8001")
+            await expect(page.locator("html")).to_have_attribute("lang", "en")
+            await expect(page.locator("#toggle-intentions")).to_have_text("Show intentions")
             await page.screenshot(path=str(folder / "welcome-desktop.png"))
             await page.locator(".new-project").click()
             await page.locator("#create-form input[name=name]").fill(project_name)
@@ -35,12 +37,13 @@ async def main():
             p = next(p for p in projects if p["name"] == project_name)
             await page.locator("#message").fill("Brouillon conservé pendant l’arrêt")
             await page.locator("#stop").click()
-            await expect(page.locator("#project-status")).to_have_text("Projet en pause")
+            await expect(page.locator("#project-status")).to_have_text("Project paused")
             await expect(page.locator("#message")).to_have_value("Brouillon conservé pendant l’arrêt")
             stopped = (await client.get("/api/projects/" + p["id"])).json()
             assert stopped["project"]["paused"]
             assert all(a["status"] == "paused" for a in stopped["agents"])
-            await expect(page.locator("#stop")).to_have_text("▶ Reprendre")
+            assert all(a["activity"] == "Paused at your request" for a in stopped["agents"])
+            await expect(page.locator("#stop")).to_have_text("▶ Resume")
             # A real blocking question keeps this UI test independent of paid
             # generation, while exercising the actual resume endpoint and state.
             runtime = Runtime(Settings())
@@ -62,7 +65,7 @@ async def main():
             assert not resumed["project"]["paused"]
             assert resumed["agents"][0]["status"] == "waiting_human"
             await page.locator("#stop").click()
-            await expect(page.locator("#project-status")).to_have_text("Projet en pause")
+            await expect(page.locator("#project-status")).to_have_text("Project paused")
 
             await page.locator("#message").fill(
                 "Nous commençons par examiner les données avant de modifier le modèle."
@@ -78,7 +81,7 @@ async def main():
             await page.locator("#file-editor").fill("# Décisions\n\nExaminer les données.\n")
             await page.locator("[data-action=save-file]").click()
             await page.locator("#drawer [data-close]").click()
-            await page.get_by_role("button", name="Réglages du projet").click()
+            await page.get_by_role("button", name="Project settings").click()
             await page.locator("#budget-usd").fill("50")
             await page.locator("#budget-disk").fill("10")
             await page.locator("#budget-form button[type=submit]").click()
@@ -97,6 +100,7 @@ async def main():
                 json.dumps(
                     {
                         "page_errors": errors,
+                        "interface_language": "en",
                         "stop_control": True,
                         "resume_control": True,
                         "decision_saved": True,

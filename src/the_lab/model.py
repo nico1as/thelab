@@ -326,10 +326,10 @@ class Gemini:
             logging.getLogger(__name__).warning("Gemini unusable response: %s", json.dumps(diagnostic))
             if not diagnostic["will_retry"]:
                 raise ModelResponseError(
-                    f"Gemini : réponse inexploitable après {attempt} tentative(s) "
+                    f"Gemini: unusable response after {attempt} attempt(s) "
                     f"(finish_reason={diagnostic['finish_reason']}, "
                     f"block_reason={diagnostic['block_reason']}, "
-                    f"response_id={diagnostic['response_id']}). Historique conservé ; aucun outil de cette réponse exécuté.",
+                    f"response_id={diagnostic['response_id']}). History preserved; no tools from this response were executed.",
                     diagnostic,
                 )
             if diagnostic["finish_reason"] == "MAX_TOKENS":
@@ -349,7 +349,7 @@ class Gemini:
         )
         diagnostic = response_status(response, 1, 3500)
         if not diagnostic["accepted"] or not (response.text or "").strip():
-            raise ModelResponseError("Gemini : résumé inexploitable ; historique conservé", diagnostic)
+            raise ModelResponseError("Gemini: unusable summary; history preserved", diagnostic)
         return response.text, diagnostic["usage"]
 
     async def search(self, query):

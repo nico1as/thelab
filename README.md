@@ -2,6 +2,8 @@
 
 Un atelier de travail partagé entre l’humain et des agents généralistes. Le salon est le point d’entrée : on propose, on questionne, on confronte les résultats et on décide ensemble.
 
+L’interface est en anglais. Les conversations, les noms déjà attribués aux agents et les documents existants conservent leur langue ; les agents continuent à répondre dans la langue de l’humain.
+
 Cette V2 est indépendante de `vla-autolab`. Pas de migration des anciens projets, de MLflow, d’ADK, de service de messagerie ou d’exécution simulée. Le fournisseur initial est Gemini sur Vertex AI ; le code ne délègue rien à Codex.
 
 ## Démarrage
@@ -28,12 +30,12 @@ L’application écoute uniquement sur loopback. Pour y accéder depuis un autre
 - Créer un projet avec son objectif. Le directeur commence à travailler avec de vrais outils.
 - Écrire dans le salon : sans mention, le message est livré au directeur. `@Maya` livre le message à Maya, où que soit la mention dans le texte. `@all` livre explicitement à tous les agents ouverts.
 - Les mentions dans les bilans et mises à jour des agents sont des références : elles ne réveillent pas les collègues. Un agent fermé peut toujours être cité. Les échanges ordinaires entre agents sont lus au prochain tour sans annuler les outils prévus ; une correction urgente peut utiliser `chat(interrupt=true)` pour demander une réévaluation avant le prochain outil.
-- Les intentions publiques des agents sont repliées près de leurs messages. Le lien **Intention(s)** ouvre un groupe ; **Afficher les intentions** les ouvre toutes et mémorise cette préférence dans le navigateur. Les bilans courts restent visibles en plus petit et en italique. Ces textes sont des communications publiques du modèle, pas son raisonnement interne privé.
+- Les intentions publiques des agents sont repliées près de leurs messages. Le lien **Intention(s)** ouvre un groupe ; **Show intentions** les ouvre toutes et mémorise cette préférence dans le navigateur. Les bilans courts restent visibles en plus petit et en italique. Ces textes sont des communications publiques du modèle, pas son raisonnement interne privé.
 - Cliquer sur un agent pour ouvrir une conversation directe. Les autres agents ne reçoivent pas automatiquement cet échange.
 - Choisir **Idée** pour proposer une piste, **Décision** pour enregistrer une orientation dans `DECISIONS.md`.
 - Répondre aux questions des agents dans les cartes dédiées. Une question bloquante attend une réponse explicite ; les autres agents continuent.
 - Un message comme `STOP` ou `@Maya STOP` reste une instruction à interpréter par l’agent, qui peut terminer son opération en cours avant de s’arrêter. Le bouton **■ Stop** est le contrôle immédiat : pause de toute l’équipe depuis le salon, ou de l’agent et de ses descendants depuis sa conversation. La reprise après ce bouton est explicite.
-- Après l’arrêt, le bouton devient **▶ Reprendre**. Une pause globale se reprend au niveau du projet, y compris depuis une carte d’agent ; une pause locale reprend l’agent et ses sous-agents. Les questions bloquantes et les limites du projet restent respectées.
+- Après l’arrêt, le bouton devient **▶ Resume**. Une pause globale se reprend au niveau du projet, y compris depuis une carte d’agent ; une pause locale reprend l’agent et ses sous-agents. Les questions bloquantes et les limites du projet restent respectées.
 - Ouvrir **Activité** pour voir les commandes, leurs sorties réelles et leurs codes de retour. Un terminal permet d’envoyer du texte au processus ou de l’arrêter.
 - Ouvrir **Mémoire** pour lire et modifier les documents. L’éditeur refuse d’écraser un fichier modifié depuis son ouverture.
 - Les limites et la reprise restent disponibles dans les réglages, y compris après un échec. Un agent terminé reste consultable ; son parent ou l’humain peut le clore.

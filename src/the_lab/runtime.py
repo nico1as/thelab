@@ -47,9 +47,11 @@ class Runtime:
         path = self.workspace(pid)
         path.mkdir(parents=True)
         files.write(path, "OBJECTIVE.md", f"# {name}\n\n{objective}\n")
-        files.write(path, "STATE.md", "# État du projet\n\nLe projet vient de commencer.\n")
-        files.write(path, "DECISIONS.md", "# Décisions\n\nLes décisions importantes et leurs preuves.\n")
-        agent = self.agent(pid, "Directeur", "Coordinate this project with the human. " + objective)
+        files.write(path, "STATE.md", "# Project state\n\nThe project has just started.\n")
+        files.write(
+            path, "DECISIONS.md", "# Decisions\n\nImportant decisions and supporting evidence.\n"
+        )
+        agent = self.agent(pid, "Director", "Coordinate this project with the human. " + objective)
         self.store.patch(pid, director=agent["id"])
         if objective.strip():
             self.message(pid, "human", objective, targets=[agent["id"]])
@@ -73,7 +75,7 @@ class Runtime:
                 "task": task,
                 "parent": parent,
                 "status": "idle",
-                "activity": "Disponible",
+                "activity": "Available",
                 "history": [],
                 "pending": [],
                 "error": None,
@@ -161,7 +163,7 @@ class Runtime:
                 self.workspace(pid),
                 "DECISIONS.md",
                 path.read_text()
-                + f"\n## Décision humaine — {time.strftime('%Y-%m-%d %H:%M')}\n\n{text}\n",
+                + f"\n## Human decision — {time.strftime('%Y-%m-%d %H:%M')}\n\n{text}\n",
             )
         if dispatch:
             for aid in targets:
@@ -211,10 +213,10 @@ class Runtime:
     def budget_reason(self, pid):
         p = self.store.get(pid)
         if p.get("disk_used", 0) >= p["disk_bytes"]:
-            return "Stockage du projet atteint. Modifiez la limite puis reprenez."
+            return "Project storage limit reached. Update the limit, then resume."
         cost = self.cost(p)
         if cost is not None and cost >= p["budget_usd"]:
-            return "Budget estimé atteint. Modifiez la limite puis reprenez."
+            return "Estimated budget reached. Update the limit, then resume."
         return None
 
     def context(self, a):
@@ -264,7 +266,7 @@ class Runtime:
         a = self.store.get(aid)
         if len(json.dumps(a["history"])) <= self.s.context_chars:
             return
-        self.update_agent(aid, activity="Consolidation du contexte")
+        self.update_agent(aid, activity="Compacting context")
         # No trailing function-call pair is discarded: compression runs only between tool rounds.
         try:
             summary, usage = await self.model.summarize(a["history"])
@@ -294,9 +296,7 @@ class Runtime:
     async def run(self, aid):
         a = self.store.get(aid)
         pid = a["project_id"]
-        self.update_agent(
-            aid, status="working", activity="Lecture du projet et des messages", error=None
-        )
+        self.update_agent(aid, status="working", activity="Reading the project and messages", error=None)
         if a.get("baseline") is None:
             self.store.patch(
                 aid,
@@ -309,7 +309,7 @@ class Runtime:
                 p = self.store.get(pid)
                 reason = self.budget_reason(pid)
                 if p["paused"] or reason:
-                    self.update_agent(aid, status="paused", activity=reason or "Projet en pause")
+                    self.update_agent(aid, status="paused", activity=reason or "Project paused")
                     return
                 if self.store.get(aid)["pending"]:
                     if await self.execute_pending(aid):
@@ -322,7 +322,7 @@ class Runtime:
                 a = self.store.get(aid)
                 if not a["history"]:
                     return
-                self.update_agent(aid, activity="Prépare la prochaine action")
+                self.update_agent(aid, activity="Preparing the next action")
 
                 async def record_response(diagnostic):
                     # Empty generations may be billed too; account and journal every attempt.
@@ -331,8 +331,8 @@ class Runtime:
                     if diagnostic["will_retry"]:
                         self.update_agent(
                             aid,
-                            activity=f"Gemini : réponse inexploitable "
-                            f"({diagnostic['finish_reason']}), nouvelle tentative {diagnostic['attempt'] + 1}"
+                            activity=f"Gemini: unusable response "
+                            f"({diagnostic['finish_reason']}), retry {diagnostic['attempt'] + 1}"
                             f"/{self.s.model_response_attempts}",
                         )
                         if reason := self.budget_reason(pid):
@@ -363,7 +363,7 @@ class Runtime:
                     channel = a.get("reply_channel", "room")
                     self.message(pid, aid, "\n".join(texts), channel=channel, kind="update")
                 if not calls:
-                    await self.finish(aid, "idle", "Disponible", "\n".join(texts))
+                    await self.finish(aid, "idle", "Available", "\n".join(texts))
                     return
         except asyncio.CancelledError:
             raise
@@ -373,14 +373,14 @@ class Runtime:
             self.update_agent(
                 aid,
                 status="failed",
-                activity="Intervention ou reprise nécessaire",
+                activity="Intervention or resume required",
                 error=f"{type(exc).__name__}: {exc}",
             )
             parent = self.store.get(aid).get("parent")
             self.message(
                 pid,
                 aid,
-                "Mon travail est conservé, mais je suis interrompu : " + str(exc),
+                "My work is preserved, but I was interrupted: " + str(exc),
                 targets=[parent] if parent and self.store.get(parent)["status"] != "closed" else [],
                 kind="error",
             )
@@ -392,9 +392,9 @@ class Runtime:
         delay = min(30 * 2 ** min(failures - 1, 4), 300)
         retry_at = time.time() + delay if retryable else None
         activity = (
-            f"Gemini : récupération automatique dans {delay} s, travail conservé"
+            f"Gemini: automatic recovery in {delay}s; work preserved"
             if retryable
-            else "Gemini a bloqué la réponse ; demande à revoir"
+            else "Gemini blocked the response; review the request"
         )
         self.update_agent(
             aid,
@@ -505,14 +505,14 @@ class Runtime:
         if name == "command":
             return "$ " + args["command"][:140]
         if name in {"write_file", "edit_file"}:
-            return "Modifie " + args["path"]
+            return "Editing " + args["path"]
         return {
-            "job": "Suit une commande",
-            "files": "Inspecte les fichiers",
-            "search_web": "Recherche sur le web",
-            "spawn_agent": "Délègue une tâche",
-            "chat": "Échange avec l’équipe",
-            "ask_human": "Vous pose une question",
+            "job": "Monitoring a command",
+            "files": "Inspecting files",
+            "search_web": "Searching the web",
+            "spawn_agent": "Delegating a task",
+            "chat": "Messaging the team",
+            "ask_human": "Asking you a question",
         }.get(name, name)
 
     async def tool(self, aid, name, args, key):
@@ -624,7 +624,7 @@ class Runtime:
             )
             self.message(pid, aid, args["question"], kind="question", reply_to=q["id"])
             if args["blocking"]:
-                self.update_agent(aid, status="waiting_human", activity="Attend votre réponse")
+                self.update_agent(aid, status="waiting_human", activity="Waiting for your answer")
             return {"question_id": q["id"], "yield": args["blocking"]}
         if name == "close_agent":
             child = self.store.get(args["id"], "agent")
@@ -657,7 +657,7 @@ class Runtime:
             await self.finish(
                 aid,
                 "waiting_team" if args.get("waiting") else "idle",
-                "Attend l’équipe" if args.get("waiting") else "Disponible",
+                "Waiting for the team" if args.get("waiting") else "Available",
                 args["summary"],
                 publish_room=True,
             )
@@ -712,8 +712,8 @@ class Runtime:
                 self.message(
                     job["project_id"],
                     "system",
-                    f"Commande {job['id']} : {state['status']} "
-                    f"(exit={state.get('exit_code')}). Consultez la sortie avant de conclure.",
+                    f"Command {job['id']}: {state['status']} "
+                    f"(exit={state.get('exit_code')}). Inspect the output before drawing conclusions.",
                     targets=[a["id"]],
                     kind="job",
                 )
@@ -748,14 +748,14 @@ class Runtime:
                 for q in self.store.list("question", a["project_id"])
             ):
                 self.update_agent(
-                    aid, status="waiting_human", activity="Attend votre réponse", error=None
+                    aid, status="waiting_human", activity="Waiting for your answer", error=None
                 )
                 return
-            self.update_agent(aid, status="idle", activity="Reprise demandée", error=None)
+            self.update_agent(aid, status="idle", activity="Resume requested", error=None)
             self.message(
                 a["project_id"],
                 "human",
-                "Reprends ta mission depuis l’état réel. Inspecte les travaux interrompus avant toute relance.",
+                "Resume your task from the actual state. Inspect interrupted work before restarting anything.",
                 targets=[aid],
             )
             for child in self.store.list("agent", a["project_id"]):
@@ -783,7 +783,7 @@ class Runtime:
             self.update_agent(
                 a["id"],
                 status="closed" if action == "close" else "paused",
-                activity="Fermé" if action == "close" else "En pause à votre demande",
+                activity="Closed" if action == "close" else "Paused at your request",
                 error=None,
             )
             task = self.tasks.get(a["id"])
@@ -805,7 +805,7 @@ class Runtime:
                         self.message(
                             pid,
                             "system",
-                            f"Arrêt de {j['id']} non confirmé : {exc}",
+                            f"Stop for {j['id']} was not confirmed: {exc}",
                             kind="control",
                             dispatch=False,
                         )
