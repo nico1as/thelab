@@ -31,3 +31,9 @@ Un second serveur de test sur le port 8002 a été arrêté après création de 
 ## Ce qui n’est pas démontré
 
 Pas de validation sur 72 heures, d’évaluation répétée de la compression de contexte, de benchmark comparatif avec Codex/Claude, d’entraînement GPU ou de collaboration sur des modifications concurrentes complexes. Les tests réussis ci-dessus ne doivent pas être présentés comme ces garanties.
+
+## Correction de l’arrêt humain — 24 septembre 2026
+
+`LAB_CONTAINER_TESTS=1 .venv/bin/pytest -q` : **41 tests réussis**, dont deux scénarios avec de vrais conteneurs. L’arrêt humain annule les tâches concernées, couvre les descendants, conserve les historiques et reste effectif après réouverture du stockage. Les notifications tardives et réponses aux questions ne réveillent pas les agents en pause. Le test conteneur vérifie l’arrêt effectif d’une commande de sous-agent avant son écriture finale sur disque.
+
+Le parcours Chrome vérifie aussi le bouton Stop, la pause du projet et de ses agents, le message de contrôle et la conservation du brouillon. Aucun `pageerror`, aucun débordement horizontal sur mobile. Le contrôleur sur 8001 a été rechargé ; palin2 et ses cinq agents ont été vérifiés en pause, sans erreur courante. Aucun appel Gemini supplémentaire pour cette correction.

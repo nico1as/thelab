@@ -28,3 +28,18 @@ Ces essais valident la classification, les nouvelles tentatives bornées et une 
 Le dernier validateur affiche `input='abaxyzzyxf', expected='axyzzy', got='xyzzyx'` tout en sortant avec le code 0. `axyzzy` n’est pas un palindrome ; `xyzzyx` est bien le plus long palindrome de cette entrée. Cette attente erronée a amené le directeur à chercher un défaut dans un résultat correct. Elle explique une partie des tours improductifs, mais pas le défaut de transport/gestion de réponse Gemini. Les fichiers du projet n’ont pas été modifiés pendant ce diagnostic.
 
 Référence fournisseur : [GenerateContentResponse et motifs d’arrêt](https://cloud.google.com/vertex-ai/generative-ai/docs/reference/rest/v1/GenerateContentResponse).
+
+## Deuxième incident : STOP humain non appliqué
+
+Séquence constatée le même jour (heures UTC, événements SQLite conservés) :
+
+- 13:14:11.953, événement 3134 : `STOP` humain enregistré comme message ordinaire au directeur.
+- 13:15:11.172, événement 3151 : nouvelle écriture de `directeur_solution.py`.
+- 13:15:14.540, événement 3159 : nouvelle commande `python validator.py submit directeur_solution.py`.
+- 13:15:15 à 13:15:20, événements 3164/3166/3168 : trois réponses Gemini vides, `STOP`, `UNSPECIFIED`, 8 454 tokens d’entrée, zéro token de sortie, aucun appel d’outil. Dernier identifiant : `ZyK1aon_MtDX1PIPmMq_wA4`.
+
+Le motif fournisseur `STOP` ne constitue pas un accusé de réception de l’arrêt humain. Aucune saturation de sortie n’est indiquée dans cet incident. Les journaux établissent le défaut de contrôle : STOP dépendait de l’interprétation du modèle, qui a poursuivi ses actions. Ils ne permettent pas d’affirmer pourquoi Gemini a ensuite produit du contenu vide.
+
+Le correctif intercepte les ordres d’arrêt explicites à l’entrée humaine, les conserve comme événements de contrôle sans les livrer à Gemini, persiste la pause et annule toutes les boucles visées avant toute attente. Une pause couvre les descendants ; dans le salon sans destinataire, elle couvre le projet entier. Le bouton Stop du compositeur utilise ce même chemin. Les réponses aux questions et notifications de commandes ne réveillent pas un agent mis en pause. Le lancement d’une commande en thread est drainé avant l’arrêt des processus pour éviter une course lancement/annulation.
+
+Palin2 a été mis en pause sans restaurer ni modifier ses fichiers. Les erreurs historiques restent consultables ; l’état courant affiche une pause humaine. Aucun nouvel appel Gemini n’a été nécessaire pour ce diagnostic.

@@ -98,9 +98,20 @@ class Sandbox:
 
     async def start(self, pid, workspace, jid, command, cwd=".", timeout=600):
         await asyncio.to_thread(self.ensure, pid, workspace)
-        return await asyncio.to_thread(
-            self.rpc, pid, {"op": "start", "id": jid, "command": command, "cwd": cwd, "timeout": timeout}
+        launch = asyncio.create_task(
+            asyncio.to_thread(
+                self.rpc,
+                pid,
+                {"op": "start", "id": jid, "command": command, "cwd": cwd, "timeout": timeout},
+            )
         )
+        try:
+            return await asyncio.shield(launch)
+        except asyncio.CancelledError:
+            # Cancelling to_thread cannot cancel the RPC itself. Drain the launch
+            # before the controller stops jobs, or a late launch can escape STOP.
+            await asyncio.gather(launch, return_exceptions=True)
+            raise
 
     async def inspect(self, pid, jid):
         path = self.control(pid) / jid / "state.json"

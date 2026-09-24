@@ -112,7 +112,7 @@ def create_app(settings=None):
     async def message(pid: str, body: MessageCreate):
         if body.kind not in {"message", "idea", "decision"}:
             raise ValueError("Invalid message kind")
-        return runtime.message(pid, "human", **body.model_dump())
+        return await runtime.human_message(pid, **body.model_dump())
 
     @app.post("/api/projects/{pid}/agents", status_code=201)
     async def spawn(pid: str, body: AgentCreate):

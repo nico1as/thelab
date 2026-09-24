@@ -147,6 +147,8 @@ function render() {
     $('#project-status').classList.toggle('paused', p.paused);
     $('#message').disabled = false;
     $('#send').disabled = false;
+    $('#stop').disabled = false;
+    $('#stop').title = state.channel === 'room' ? 'Mettre toute l’équipe en pause' : 'Mettre cet agent et ses sous-agents en pause';
     $('#routing-hint').textContent = direct ? `Message direct à ${colleague?.name}` : 'Sans @mention, le directeur vous répond dans le salon.';
     $('#running-count').textContent = jobs.filter(j => ['starting', 'running'].includes(j.status)).length || '';
     $('#budget-label').textContent = `${bytes(p.disk_used)} / ${bytes(p.disk_bytes)} · ${p.cost===null?'Coût non chiffré':'$'+p.cost.toFixed(2)} / $${p.budget_usd}`;
@@ -403,6 +405,21 @@ document.addEventListener('click', async e => {
         }
     } catch (err) {
         toast(err.message)
+    }
+});
+$('#stop').addEventListener('click', async () => {
+    if (!state.pid) return;
+    $('#stop').disabled = true;
+    try {
+        await api(`/projects/${state.pid}/messages`, 'POST', {
+            text: 'STOP', channel: state.channel,
+            targets: state.channel === 'room' ? [] : [state.channel]
+        });
+        await refresh();
+    } catch (err) {
+        toast(err.message);
+    } finally {
+        $('#stop').disabled = false;
     }
 });
 $('#composer').addEventListener('submit', async e => {

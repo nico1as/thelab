@@ -98,7 +98,54 @@ class Runtime:
                 return a["id"]
         raise ValueError(f"Unknown agent: {target}")
 
-    def message(self, pid, sender, text, targets=None, channel="room", kind="message", reply_to=None):
+    async def human_message(
+        self, pid, text, targets=None, channel="room", kind="message", reply_to=None
+    ):
+        # Only explicit, standalone operator commands bypass the model. Discussions
+        # of stopping (or quoted code containing STOP) remain ordinary messages.
+        command = re.sub(r"(?<!\w)@[\wÀ-ÿ-]+", "", text).strip()
+        stopping = re.fullmatch(r"/?(?:stop|pause|arrête|arrete|arrêtez|arretez)[.!\s]*", command, re.I)
+        if not stopping:
+            return self.message(pid, "human", text, targets, channel, kind, reply_to)
+        targeted = bool(targets or "@" in text or channel != "room")
+        m = self.message(
+            pid,
+            "human",
+            text,
+            targets or ([channel] if channel != "room" else []),
+            channel,
+            "control",
+            reply_to,
+            dispatch=False,
+        )
+        if targeted:
+            await self.stop_agents(pid, m["targets"], "pause")
+            scope = "Agents visés et leurs sous-agents en pause."
+        else:
+            await self.project_action(pid, "pause")
+            scope = "Projet et équipe en pause."
+        self.message(
+            pid,
+            "system",
+            scope + " Travail conservé ; utilisez Reprendre pour continuer.",
+            channel=channel,
+            kind="control",
+            dispatch=False,
+        )
+        return m
+
+    def message(
+        self,
+        pid,
+        sender,
+        text,
+        targets=None,
+        channel="room",
+        kind="message",
+        reply_to=None,
+        *,
+        dispatch=True,
+    ):
         p = self.store.get(pid, "project")
         if not text.strip():
             raise ValueError("Message is empty")
@@ -128,7 +175,8 @@ class Runtime:
                     "reply_to": reply_to,
                 },
             )
-            self.store.deliver(m["id"], targets)
+            if dispatch:
+                self.store.deliver(m["id"], targets)
             self.store.event(pid, "message", m)
         if sender == "human" and kind == "decision":
             path = files.safe_path(self.workspace(pid), "DECISIONS.md")
@@ -138,8 +186,9 @@ class Runtime:
                 path.read_text()
                 + f"\n## Décision humaine — {time.strftime('%Y-%m-%d %H:%M')}\n\n{text}\n",
             )
-        for aid in targets:
-            self.kick(aid)
+        if dispatch:
+            for aid in targets:
+                self.kick(aid)
         return m
 
     def kick(self, aid):
@@ -613,7 +662,8 @@ class Runtime:
             raise ValueError("Question already answered")
         with self.store.transaction():
             self.store.patch(qid, status="answered", answer=text)
-            self.store.patch(q["agent_id"], status="idle")
+            if self.store.get(q["agent_id"])["status"] != "paused":
+                self.store.patch(q["agent_id"], status="idle")
         return self.message(
             q["project_id"], "human", text, targets=[q["agent_id"]], reply_to=qid, kind="answer"
         )
@@ -641,28 +691,54 @@ class Runtime:
             return
         if action not in {"pause", "close"}:
             raise ValueError("Unknown action")
-        for child in self.store.list("agent", a["project_id"]):
-            if child.get("parent") == aid and child["status"] != "closed":
-                await self.agent_action(child["id"], action)
-        self.update_agent(
-            aid,
-            status="closed" if action == "close" else "paused",
-            activity="Fermé" if action == "close" else "En pause",
-        )
+        await self.stop_agents(a["project_id"], [aid], action)
+
+    async def stop_agents(self, pid, roots, action):
+        agents = self.store.list("agent", pid)
+        affected = set(roots)
+        while True:
+            children = {a["id"] for a in agents if a.get("parent") in affected}
+            if children <= affected:
+                break
+            affected |= children
+        tasks = []
+        # Persist every stop and cancel every loop before the first await. Done
+        # callbacks and job notifications must never restart a stopped colleague.
+        for a in agents:
+            if a["id"] not in affected or a["status"] == "closed":
+                continue
+            self.update_agent(
+                a["id"],
+                status="closed" if action == "close" else "paused",
+                activity="Fermé" if action == "close" else "En pause à votre demande",
+                error=None,
+            )
+            task = self.tasks.get(a["id"])
+            if task and not task.done():
+                task.cancel()
+                tasks.append(task)
         if action == "close":
-            for question in self.store.list("question", a["project_id"]):
-                if question["agent_id"] == aid and question["status"] == "open":
-                    self.store.patch(question["id"], status="cancelled")
-        task = self.tasks.get(aid)
-        if task and not task.done():
-            task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
-        for j in self.store.list("job", a["project_id"]):
-            if j["agent_id"] == aid and j["status"] in {"starting", "running"}:
+            for q in self.store.list("question", pid):
+                if q["agent_id"] in affected and q["status"] == "open":
+                    self.store.patch(q["id"], status="cancelled")
+        await asyncio.gather(*tasks, return_exceptions=True)
+        for j in self.store.list("job", pid):
+            if j["agent_id"] in affected and j["status"] in {"starting", "running"}:
                 try:
-                    await self.sandbox.action(a["project_id"], j["id"], "stop")
-                except (OSError, ValueError):
-                    pass
+                    await self.sandbox.action(pid, j["id"], "stop")
+                except (OSError, ValueError) as exc:
+                    state = await self.sandbox.inspect(pid, j["id"])
+                    if state["status"] == "running":
+                        self.message(
+                            pid,
+                            "system",
+                            f"Arrêt de {j['id']} non confirmé : {exc}",
+                            kind="control",
+                            dispatch=False,
+                        )
+                    elif state["status"] == "missing" and j["status"] == "starting":
+                        self.store.patch(j["id"], status="stopped", error="Stopped before launch")
+                        self.store.event(pid, "job.updated", self.store.get(j["id"]))
 
     async def project_action(self, pid, action):
         if action == "resume":
@@ -676,9 +752,7 @@ class Runtime:
                     self.kick(a["id"])
         elif action == "pause":
             self.store.patch(pid, paused=True)
-            for a in self.store.list("agent", pid):
-                if a["status"] not in {"closed", "paused"}:
-                    await self.agent_action(a["id"], "pause")
+            await self.stop_agents(pid, [a["id"] for a in self.store.list("agent", pid)], "pause")
         else:
             raise ValueError("Unknown action")
 

@@ -7,6 +7,7 @@ import pytest
 
 from the_lab.config import Settings
 from the_lab.execution import Sandbox
+from the_lab.runtime import Runtime
 from the_lab.store import uid
 
 pytestmark = [
@@ -82,3 +83,38 @@ async def test_real_commands_recovery_shared_environment_and_controller_restart(
         assert "1.17.0" in restored.output(pid, imported)["text"]
     finally:
         await runner.remove(pid)
+
+
+@pytest.mark.asyncio
+async def test_operator_stop_terminates_real_child_command(tmp_path):
+    runtime = Runtime(Settings(data_dir=tmp_path))
+    project = runtime.project("Real operator stop", "")
+    pid = project["id"]
+    child = runtime.agent(pid, "Worker", "Work", project["director"])
+    try:
+        result = await runtime.tool(
+            child["id"],
+            "command",
+            {
+                "command": "echo started; sleep 30; touch must-not-exist",
+                "timeout": 0,
+            },
+            uid(),
+        )
+        jid = result["job_id"]
+        runtime.tasks[child["id"]] = asyncio.create_task(asyncio.Event().wait())
+        await asyncio.sleep(0)
+        await runtime.human_message(pid, "STOP")
+        for _ in range(60):
+            state = await runtime.sync_job(runtime.store.get(jid))
+            if state["status"] == "stopped":
+                break
+            await asyncio.sleep(0.1)
+        assert state["status"] == "stopped"
+        assert runtime.tasks[child["id"]].cancelled()
+        assert runtime.store.get(child["id"])["status"] == "paused"
+        assert not (runtime.workspace(pid) / "must-not-exist").exists()
+        assert not any(m["kind"] == "error" for m in runtime.store.list("message", pid))
+    finally:
+        await runtime.sandbox.remove(pid)
+        await runtime.close()

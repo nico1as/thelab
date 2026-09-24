@@ -29,13 +29,22 @@ async def main():
             await expect(page.locator("#project-name")).to_have_text(project_name)
             projects = (await client.get("/api/projects")).json()
             p = next(p for p in projects if p["name"] == project_name)
-            await client.post("/api/projects/" + p["id"] + "/pause")
+            await page.locator("#message").fill("Brouillon conservé pendant l’arrêt")
+            await page.locator("#stop").click()
+            await expect(page.locator("#project-status")).to_have_text("Projet en pause")
+            await expect(page.locator("#message")).to_have_value("Brouillon conservé pendant l’arrêt")
+            stopped = (await client.get("/api/projects/" + p["id"])).json()
+            assert stopped["project"]["paused"]
+            assert all(a["status"] == "paused" for a in stopped["agents"])
+            assert any(m["kind"] == "control" for m in stopped["messages"])
             await page.locator("#message").fill(
                 "Nous commençons par examiner les données avant de modifier le modèle."
             )
             await page.locator("[data-kind=decision]").click()
             await page.locator("#send").click()
-            await expect(page.locator(".message.human")).to_contain_text("examiner les données")
+            await expect(page.locator(".message.human.kind-decision")).to_contain_text(
+                "examiner les données"
+            )
             await page.locator("[data-action=memory]").click()
             await page.locator('[data-file="DECISIONS.md"]').click()
             await expect(page.locator("#file-editor")).to_contain_text("examiner les données")
@@ -61,6 +70,7 @@ async def main():
                 json.dumps(
                     {
                         "page_errors": errors,
+                        "stop_control": True,
                         "decision_saved": True,
                         "memory_edit": True,
                         "budgets_editable": True,

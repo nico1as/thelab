@@ -777,6 +777,20 @@ main {
     font-size: 21px
 }
 
+.compose-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px
+}
+
+.stop {
+    font-size: 11px;
+    color: #715e50;
+    padding: 6px 8px;
+    border: 1px solid #dedbd3;
+    border-radius: 6px
+}
+
 .compose-hint {
     display: flex;
     justify-content: space-between;

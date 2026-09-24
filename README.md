@@ -30,6 +30,7 @@ L’application écoute uniquement sur loopback. Pour y accéder depuis un autre
 - Cliquer sur un agent pour ouvrir une conversation directe. Les autres agents ne reçoivent pas automatiquement cet échange.
 - Choisir **Idée** pour proposer une piste, **Décision** pour enregistrer une orientation dans `DECISIONS.md`.
 - Répondre aux questions des agents dans les cartes dédiées. Une question bloquante attend une réponse explicite ; les autres agents continuent.
+- Cliquer sur **■ Stop** ou envoyer `STOP` seul : dans le salon, toute l’équipe est mise en pause ; dans une conversation directe ou avec `@Maya STOP`, seul l’agent visé et ses descendants sont arrêtés. La reprise est explicite, depuis les réglages du projet ou la carte de l’agent.
 - Ouvrir **Activité** pour voir les commandes, leurs sorties réelles et leurs codes de retour. Un terminal permet d’envoyer du texte au processus ou de l’arrêter.
 - Ouvrir **Mémoire** pour lire et modifier les documents. L’éditeur refuse d’écraser un fichier modifié depuis son ouverture.
 - Les limites et la reprise restent disponibles dans les réglages, y compris après un échec. Un agent terminé reste consultable ; son parent ou l’humain peut le clore.
@@ -58,7 +59,7 @@ Un conteneur persiste par projet. Chaque commande reçoit un processus supervis�
 
 Une commande avec `timeout=0` peut rester active comme service ou entraînement. Elle survit au redémarrage du contrôleur, tant que le conteneur reste vivant. Le superviseur ne relance jamais automatiquement une commande interrompue. Lorsqu’une action a un résultat incertain après crash, l’agent doit inspecter le travail avant de la retenter. Pause/fermeture d’un agent arrête aussi ses commandes et ses descendants.
 
-Les messages sont stockés avant leur livraison. Leur consommation et leur insertion dans le contexte ont lieu dans une même transaction. Les interventions sont prises en compte entre les appels d’outils ; elles n’interrompent pas instantanément une requête modèle déjà en cours. Une réponse reçue pendant une attente de commande rend la main à l’agent.
+Les messages sont stockés avant leur livraison. Leur consommation et leur insertion dans le contexte ont lieu dans une même transaction. Les interventions ordinaires sont prises en compte entre les appels d’outils. L’ordre explicite `STOP` passe directement par le contrôleur : il persiste la pause, annule les boucles modèle et demande l’arrêt des processus concernés, sans appeler Gemini. Les commandes déjà en cours de lancement sont suivies jusqu’au retour du lancement avant leur arrêt. Une réponse reçue pendant une attente de commande rend la main à l’agent.
 
 La compression crée un résumé factuel via Gemini et conserve l’historique original. Les décisions humaines, questions ouvertes, fichiers et travaux en cours sont fournis séparément du résumé. Ce mécanisme est implémenté ; la rétention de connaissances sur plusieurs jours reste à évaluer.
 
