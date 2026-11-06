@@ -933,6 +933,7 @@ dependencies = [
     { name = "docker" },
     { name = "fastapi" },
     { name = "google-genai" },
+    { name = "httpx" },
     { name = "pydantic-settings" },
     { name = "uvicorn" },
 ]
@@ -951,6 +952,7 @@ requires-dist = [
     { name = "docker", specifier = ">=7,<8" },
     { name = "fastapi", specifier = ">=0.115,<1" },
     { name = "google-genai", specifier = ">=2.24,<3" },
+    { name = "httpx", specifier = ">=0.28,<1" },
     { name = "httpx", marker = "extra == 'dev'", specifier = ">=0.28" },
     { name = "playwright", marker = "extra == 'dev'", specifier = ">=1.50" },
     { name = "pydantic-settings", specifier = ">=2,<3" },

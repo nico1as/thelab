@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 
 import docker
-from docker.errors import NotFound
+from docker.errors import DockerException, NotFound
 
 
 class Sandbox:
@@ -16,6 +16,7 @@ class Sandbox:
         self.root = settings.data_dir.resolve()
         self._client = None
         self.lock = threading.Lock()
+        self.upgraded = set()
 
     @property
     def client(self):
@@ -47,6 +48,21 @@ class Sandbox:
                 container = self.client.containers.get(name)
                 if container.status != "running":
                     container.start()
+                try:
+                    health = self.rpc(pid, {"op": "health"})
+                except (OSError, ValueError):
+                    # Starting containers may not have bound their socket yet.
+                    health = {"supervisor_version": 4}
+                if health.get("supervisor_version", 0) < 4:
+                    states = [
+                        json.loads(path.read_text()) for path in self.control(pid).glob("*/state.json")
+                    ]
+                    # Upgrade only at a safe boundary. No running command is stopped.
+                    if not any(s.get("status") == "running" for s in states):
+                        (self.control(pid) / "supervisor.py").write_bytes(
+                            Path(__file__).with_name("sandbox_daemon.py").read_bytes()
+                        )
+                        container.restart(timeout=5)
             except NotFound:
                 control = self.control(pid)
                 control.mkdir(parents=True, exist_ok=True)
@@ -102,7 +118,8 @@ class Sandbox:
             asyncio.to_thread(
                 self.rpc,
                 pid,
-                {"op": "start", "id": jid, "command": command, "cwd": cwd, "timeout": timeout},
+                {"op": "start", "id": jid, "command": command, "cwd": cwd, "timeout": timeout,
+                 "output_limit_bytes": self.s.job_output_bytes},
             )
         )
         try:
@@ -112,6 +129,24 @@ class Sandbox:
             # before the controller stops jobs, or a late launch can escape STOP.
             await asyncio.gather(launch, return_exceptions=True)
             raise
+
+    async def upgrade_idle(self, pid):
+        """Upgrade existing supervisors only after their running commands finish."""
+        if pid in self.upgraded or not (self.control(pid) / "control.sock").exists():
+            return
+
+        def check():
+            health = self.rpc(pid, {"op": "health"})
+            if health.get("supervisor_version", 0) < 4:
+                health = self.ensure(pid, self.root / "projects" / pid)
+            if health.get("supervisor_version", 0) >= 4:
+                self.upgraded.add(pid)
+
+        try:
+            await asyncio.to_thread(check)
+        except (OSError, ValueError, DockerException):
+            # An unavailable old sandbox must not stall budget/job monitoring for others.
+            return
 
     async def inspect(self, pid, jid):
         path = self.control(pid) / jid / "state.json"
@@ -128,11 +163,27 @@ class Sandbox:
     def output(self, pid, jid, offset=0, limit=64000):
         path = self.control(pid) / jid / "output.log"
         if not path.exists():
-            return {"text": "", "offset": 0}
+            return {
+                "text": "",
+                "offset": 0,
+                "start_offset": 0,
+                "total_bytes": 0,
+                "truncated": False,
+                "next_offset": None,
+            }
         with path.open("rb") as f:
             f.seek(max(0, offset if offset >= 0 else path.stat().st_size + offset))
+            start = f.tell()
             data = f.read(limit)
-            return {"text": data.decode(errors="replace"), "offset": f.tell()}
+            end, total = f.tell(), path.stat().st_size
+            return {
+                "text": data.decode(errors="replace"),
+                "offset": end,
+                "start_offset": start,
+                "total_bytes": total,
+                "truncated": start > 0 or end < total,
+                "next_offset": end if end < total else None,
+            }
 
     async def action(self, pid, jid, operation, **data):
         return await asyncio.to_thread(self.rpc, pid, {"op": operation, "id": jid, **data})

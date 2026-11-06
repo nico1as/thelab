@@ -25,6 +25,12 @@ Avec Podman rootless : `LAB_USERNS=keep-id`, `LAB_SELINUX=true` si nécessaire, 
 
 L’application écoute uniquement sur loopback. Pour y accéder depuis un autre ordinateur, utiliser un tunnel SSH. Elle n’a pas encore d’authentification multiutilisateur et ne doit pas être exposée directement sur Internet.
 
+## Modèles et améliorations du harness
+
+Gemini 3.7 Flash est validé sur Vertex `eu`. Le contrôleur peut aussi utiliser un serveur local llama.cpp pour Qwen3-Coder, sans repli cloud. Le modèle et son niveau de réflexion se choisissent directement sous la saisie du chat. Le changement attend la fin des actions en cours, sans arrêter les commandes. Les réglages détaillés restent dans **Project settings → Models & execution · all projects**. Les valeurs enregistrées dans `data/inference.json` ont priorité sur `.env`.
+
+Commandes courtes avec résultat immédiat, arrêt explicite des logs excessifs, lecture PDF, références de sources conservées après compression et diagnostics d’échecs répétés : voir [configuration, limites et validations](docs/harness-evidence-and-local.md). Qwen3.8 27B et Qwen3-Coder 30B-A3B sont maintenant installés et validés sur le GPU de cette machine. Cliquer sur le nom du modèle dans le chat pour choisir un preset ou un nouvel identifiant. Voir [modèles locaux, mesures et changement de modèle](docs/local-models.md). Sur une autre machine, le script d’installation récupère les poids et le moteur CUDA.
+
 ## Collaborer
 
 - Créer un projet avec son objectif. Le directeur commence à travailler avec de vrais outils.
@@ -32,7 +38,9 @@ L’application écoute uniquement sur loopback. Pour y accéder depuis un autre
 - Les mentions dans les bilans et mises à jour des agents sont des références : elles ne réveillent pas les collègues. Un agent fermé peut toujours être cité. Les échanges ordinaires entre agents sont lus au prochain tour sans annuler les outils prévus ; une correction urgente peut utiliser `chat(interrupt=true)` pour demander une réévaluation avant le prochain outil.
 - Les intentions publiques des agents sont repliées près de leurs messages. Le lien **Intention(s)** ouvre un groupe ; **Show intentions** les ouvre toutes et mémorise cette préférence dans le navigateur. Les bilans courts restent visibles en plus petit et en italique. Ces textes sont des communications publiques du modèle, pas son raisonnement interne privé.
 - Cliquer sur un agent pour ouvrir une conversation directe. Les autres agents ne reçoivent pas automatiquement cet échange.
-- Choisir **Idée** pour proposer une piste, **Décision** pour enregistrer une orientation dans `DECISIONS.md`.
+- Choisir **Idea** pour proposer une piste, **Decision** dans le salon pour enregistrer une orientation dans `DECISIONS.md`. Les décisions d'une conversation directe restent dans ce canal.
+- **Memory** recherche les notes, anciens échanges et archives. **Notes** sur un agent ouvre ses carnets de perspective et de travail. Les documents restent en Markdown libre ; **Previous versions** permet de préparer une restauration. Voir [Mémoire vivante](docs/memory.md).
+- Lorsqu'une limite de stockage, coût, agents ou commandes est atteinte, une carte du directeur permet d'approuver un nouveau plafond, conserver celui-ci ou mettre le projet en pause. La détection est automatique, sans appel modèle supplémentaire. Les limites des agents et commandes sont réglables par projet. Voir [Décisions de quota](docs/quota-decisions.md).
 - Répondre aux questions des agents dans les cartes dédiées. Une question bloquante attend une réponse explicite ; les autres agents continuent.
 - Un message comme `STOP` ou `@Maya STOP` reste une instruction à interpréter par l’agent, qui peut terminer son opération en cours avant de s’arrêter. Le bouton **■ Stop** est le contrôle immédiat : pause de toute l’équipe depuis le salon, ou de l’agent et de ses descendants depuis sa conversation. La reprise après ce bouton est explicite.
 - Après l’arrêt, le bouton devient **▶ Resume**. Une pause globale se reprend au niveau du projet, y compris depuis une carte d’agent ; une pause locale reprend l’agent et ses sous-agents. Les questions bloquantes et les limites du projet restent respectées.
@@ -94,3 +102,13 @@ uv run --frozen --extra dev python scripts/check_resume.py
 Les tests de stockage/routage n’utilisent pas de faux modèle. Le test de conteneur est ignoré sans activation explicite. Le parcours live utilise réellement l’API, les agents et le conteneur ; aucun succès fournisseur n’est simulé.
 
 Voir [les choix d’architecture](docs/architecture.md) et [les validations effectuées](docs/validation.md).
+
+## Échanges et attentes
+
+Les agents lisent le salon à leurs frontières de travail. Une attente reste réceptive aux informations générales et conserve sa dépendance. Les demandes adressées, réponses, fins de jobs et décisions humaines passent par des événements persistés, sans relance périodique du modèle. **Reply** et **Discussion** permettent de rejoindre les fils publics. Voir [le fonctionnement et les validations](docs/event-collaboration.md).
+
+## VS Code prototype
+
+The local extension reuses the THELAB room with native Explorer, file editing and
+a host terminal. See [installation and usage](extensions/thelab-vscode/README.md).
+The controller must already be running; closing VS Code does not stop the team.

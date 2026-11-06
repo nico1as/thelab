@@ -12,9 +12,9 @@ from playwright.async_api import async_playwright, expect
 async def main(pid):
     base = "http://127.0.0.1:8001"
     async with httpx.AsyncClient(base_url=base) as client:
-        data = (await client.get("/api/projects/" + pid)).json()
+        data = (await client.get("/api/projects/" + pid + '?channel=room')).json()
     raw = [m for m in data["messages"] if m["channel"] == "room"]
-    assert any(m["kind"] == "update" for m in raw), "Choose a project with real agent intentions"
+    assert any(m.get('purpose') == 'progress' or m['kind'] == 'update' for m in raw), 'Choose a project with agent progress'
     async with async_playwright() as pw:
         browser = await pw.chromium.launch(
             executable_path="/usr/bin/google-chrome", args=["--no-sandbox"]
@@ -25,22 +25,20 @@ async def main(pid):
         await page.goto(base)
         await page.locator(f'[data-project="{pid}"]').click()
         await expect(page.locator("#project-name")).to_have_text(data["project"]["name"])
-        toggles = page.locator(".intention-toggle")
+        toggles = page.locator(".working-notes-toggle")
         await expect(toggles.first).to_be_visible()
-        assert await page.locator('.intention-toggle[aria-expanded="true"]').count() == 0
-        assert await page.locator(".intention-content:visible").count() == 0
+        assert await page.locator('.working-notes-toggle[aria-expanded="true"]').count() == 0
+        assert await page.locator(".working-notes-content:visible").count() == 0
         displayed = await page.locator("#messages > *").count()
         assert displayed < len(raw)
-        # Existing spoken messages remain visible and intact, while intentions
-        # share their message rather than occupying a separate full chat bubble.
-        attached = page.locator(".message:not(.intent-only):has(.intention-toggle)").first
-        await expect(attached.locator(".message-body > .message-text")).to_be_visible()
-        toggle = attached.locator(".intention-toggle")
-        key = await toggle.get_attribute("data-intention")
+        # Only consecutive progress groups fold; conversation boundaries remain intact.
+        attached = page.locator('.working-notes:has(.working-notes-toggle)').first
+        toggle = attached.locator('.working-notes-toggle')
+        key = await toggle.get_attribute('data-working-notes')
         await toggle.click()
-        selected = page.locator(f'[data-intention="{key}"]')
+        selected = page.locator(f'[data-working-notes="{key}"]')
         await expect(selected).to_have_attribute("aria-expanded", "true")
-        await expect(page.locator(f"#intentions-{key}")).to_be_visible()
+        await expect(attached.locator('.working-notes-content')).to_be_visible()
         await page.evaluate("refresh()")  # Actual API refresh, as with live SSE updates.
         await expect(selected).to_have_attribute("aria-expanded", "true")
         await selected.focus()
@@ -52,15 +50,15 @@ async def main(pid):
         folder = Path("artifacts")
         folder.mkdir(exist_ok=True)
         await page.screenshot(path=str(folder / "intentions-collapsed.png"))
-        await page.locator("#toggle-intentions").click()
-        assert await page.locator('.intention-toggle[aria-expanded="false"]').count() == 0
+        await page.locator("#toggle-working-notes").click()
+        assert await page.locator('.working-notes-toggle[aria-expanded="false"]').count() == 0
         await page.reload()
         await expect(page.locator("#project-name")).to_have_text(data["project"]["name"])
-        await expect(page.locator("#toggle-intentions")).to_have_attribute("aria-pressed", "true")
-        assert await page.locator('.intention-toggle[aria-expanded="false"]').count() == 0
+        await expect(page.locator("#toggle-working-notes")).to_have_attribute("aria-pressed", "true")
+        assert await page.locator('.working-notes-toggle[aria-expanded="false"]').count() == 0
         await page.screenshot(path=str(folder / "intentions-expanded.png"))
-        await page.locator("#toggle-intentions").click()
-        assert await page.locator('.intention-toggle[aria-expanded="true"]').count() == 0
+        await page.locator("#toggle-working-notes").click()
+        assert await page.locator('.working-notes-toggle[aria-expanded="true"]').count() == 0
         await page.set_viewport_size({"width": 390, "height": 844})
         assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         await page.screenshot(path=str(folder / "intentions-mobile.png"))

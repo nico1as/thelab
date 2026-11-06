@@ -1,0 +1,55 @@
+{
+  "project": "googlehash",
+  "project_id": "74850efe0bb4422b",
+  "timezone": "Europe/Paris",
+  "window_start": "2026-09-28T09:47:27+02:00",
+  "window_end": "2026-09-28T10:55:30+02:00",
+  "generation_attempts": 919,
+  "generation_input_tokens": 17548540,
+  "generation_output_tokens": 331213,
+  "successful_compactions": 87,
+  "tools": {
+    "chat": 101,
+    "files": 271,
+    "spawn_agent": 6,
+    "write_file": 34,
+    "command": 74,
+    "job": 150,
+    "edit_file": 80,
+    "yield_work": 112,
+    "search_web": 1,
+    "memory": 4,
+    "read_room": 4
+  },
+  "messages": {
+    "assignment": 7,
+    "update": 726,
+    "message": 112,
+    "job": 81,
+    "result": 133,
+    "error": 6,
+    "question": 1,
+    "control": 1,
+    "answer": 1
+  },
+  "jobs": {
+    "completed": 47,
+    "failed": 8,
+    "stopped": 19
+  },
+  "exact_duplicate_result_messages": 59,
+  "yield_with_evidence": 0,
+  "job_wait_returns_running": 79,
+  "brainstorm_reads": {
+    "successful": 126,
+    "truncated": 86,
+    "empty": 12,
+    "returned_chars": 1664884
+  },
+  "notes": [
+    "Generation usage excludes successful compactions and separate grounded searches.",
+    "Messages include technical job notices and folded public updates; not all are visible chat bubbles.",
+    "Repeated commands are not assumed redundant unless overlapping; changed files can justify reruns.",
+    "No runtime changes or agent messages were sent by this audit."
+  ]
+}

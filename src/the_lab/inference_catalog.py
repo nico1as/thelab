@@ -1,0 +1,253 @@
+"""Named presets and a single, controller-owned llama.cpp router.
+
+Weights stay outside project sandboxes. The router keeps at most one model in VRAM.
+No downloads, arbitrary executables or shell arguments are accepted from the API.
+"""
+
+import asyncio
+import json
+import os
+import re
+import signal
+import socket
+import subprocess
+from pathlib import Path
+
+import httpx
+
+DEFAULT_LOCAL_PORT = 18080
+DEFAULT_LOCAL_URL = f"http://127.0.0.1:{DEFAULT_LOCAL_PORT}/v1"
+
+PRESETS = [
+    {
+        "id": "gemini-3.7-flash",
+        "thinking": ["auto", "low", "medium", "high"],
+        "label": "Gemini 3.7 Flash",
+        "description": "Cloud · verified on this project in EU",
+        "settings": {
+            "provider": "gemini",
+            "model": "gemini-3.7-flash",
+            "google_location": "eu",
+            "input_usd_per_million": 0.825,
+            "output_usd_per_million": 4.125,
+        },
+    },
+    {
+        "id": "gemini-2.5-pro",
+        "thinking": ["auto", "low", "medium", "high"],
+        "label": "Gemini 2.5 Pro",
+        "description": "Cloud · previous model, europe-west4",
+        "settings": {
+            "provider": "gemini",
+            "model": "gemini-2.5-pro",
+            "google_location": "europe-west4",
+            "input_usd_per_million": 1.25,
+            "output_usd_per_million": 10,
+        },
+    },
+    {
+        "id": "qwen3.8-27b",
+        "thinking": ["off", "on"],
+        "label": "Qwen3.8 27B · Q4",
+        "description": "Local · newer general/coding candidate · 16.5 GB weights · text tools",
+        "settings": {
+            "provider": "local",
+            "local_model": "qwen3.8-27b",
+            "local_base_url": DEFAULT_LOCAL_URL,
+            "local_context_tokens": 32768,
+            "local_output_tokens": 8192,
+            "local_thinking": True,
+        },
+    },
+    {
+        "id": "qwen3-coder",
+        "thinking": ["off"],
+        "label": "Qwen3-Coder 30B-A3B · Q4_K_M",
+        "description": "Local · coding-focused MoE · 18.6 GB weights · text tools",
+        "settings": {
+            "provider": "local",
+            "local_model": "qwen3-coder",
+            "local_base_url": DEFAULT_LOCAL_URL,
+            "local_context_tokens": 32768,
+            "local_output_tokens": 4096,
+            "local_thinking": False,
+        },
+    },
+    {
+        "id": "gemma4-31b",
+        "thinking": ["off", "on"],
+        "label": "Gemma 4 31B · Q4_0",
+        "description": "Local · Google dense model · 18 GB weights · text tools",
+        "settings": {
+            "provider": "local",
+            "local_model": "gemma4-31b",
+            "local_base_url": DEFAULT_LOCAL_URL,
+            "local_context_tokens": 32768,
+            "local_output_tokens": 4096,
+            "local_thinking": False,
+        },
+    },
+]
+
+
+class LocalServer:
+    def __init__(self, data_dir, port=DEFAULT_LOCAL_PORT):
+        self.root = Path(data_dir).resolve() / "local-inference"
+        self.port = port
+        self.base_url = f"http://127.0.0.1:{port}/v1"
+        self.process = None
+        self.lock = asyncio.Lock()
+        self.log_offset = 0
+
+    def manifest(self):
+        path = self.root / "installed.json"
+        return json.loads(path.read_text()) if path.exists() else {"models": []}
+
+    def installed(self):
+        return {
+            m["id"]: m
+            for m in self.manifest()["models"]
+            if Path(m["path"]).is_file() and Path(m["path"]).stat().st_size == m["size"]
+        }
+
+    def catalog(self):
+        installed = self.installed()
+        return [
+            {**p, "settings": {**p["settings"], **({"local_base_url": self.base_url}
+                if p["settings"]["provider"] == "local" else {})},
+             "installed": p["id"] in installed if p["settings"]["provider"] == "local" else None}
+            for p in PRESETS
+        ]
+
+    def command(self):
+        manifest = self.manifest()
+        binary = Path(manifest["engine"]["binary"]).resolve()
+        if not binary.is_relative_to(self.root / "engine") or not binary.is_file():
+            raise ValueError("Managed llama-server is missing; run scripts/install_local_models.py")
+        lines = [
+            "version = 1",
+            "[*]",
+            "ctx-size = 32768",
+            "parallel = 1",
+            "n-gpu-layers = auto",
+            "fit = on",
+            "jinja = true",
+            "flash-attn = on",
+            "no-context-shift = true",
+            "sleep-idle-seconds = 300",
+            "load-on-startup = false",
+        ]
+        for alias, item in self.installed().items():
+            path = Path(item["path"]).resolve()
+            if (
+                not re.fullmatch(r"[a-zA-Z0-9_.-]+", alias)
+                or not path.is_relative_to(self.root / "models")
+                or "\n" in str(path)
+            ):
+                raise ValueError("Invalid installed model path/alias")
+            lines += [f"[{alias}]", f"model = {path}"]
+        preset = self.root / "models.ini"
+        preset.write_text("\n".join(lines) + "\n")
+        library_dirs = sorted({str(p.parent) for p in (self.root / "engine").rglob("*.so*")})
+        env = {
+            "PATH": os.defpath,
+            "LANG": "C.UTF-8",
+            "LD_LIBRARY_PATH": ":".join(library_dirs),
+            "LLAMA_CACHE": str(self.root / "cache"),
+        }
+        return [
+            str(binary),
+            "--models-preset",
+            str(preset),
+            "--models-max",
+            "1",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(self.port),
+        ], env
+
+    async def status(self):
+        try:
+            async with httpx.AsyncClient(timeout=2, trust_env=False) as c:
+                response = await c.get(self.base_url.removesuffix('/v1') + '/models')
+                response.raise_for_status()
+                models = response.json().get("data", [])
+            return {
+                "running": True,
+                "base_url": self.base_url,
+                "owned": self.process is not None and self.process.poll() is None,
+                "models": [{"id": m["id"], "status": m.get("status", {})} for m in models],
+            }
+        except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
+            return {"running": False, "base_url": self.base_url, "models": []}
+
+    def failure(self, reason):
+        """Report the current launch's failure, not an older model's error."""
+        path = self.root / 'server.log'
+        tail = ''
+        if path.exists():
+            with path.open('rb') as log:
+                log.seek(max(self.log_offset, path.stat().st_size - 12000))
+                tail = log.read(12000).decode(errors='replace')
+        if 'out of memory' in tail.lower():
+            reason = ('The local model could not allocate enough memory. Free GPU/RAM resources '
+                      'or select a smaller model. THE LAB has not stopped other GPU services.')
+        elif "couldn't bind HTTP server socket" in tail:
+            reason = f'Local inference port {self.port} is occupied. Set LAB_LOCAL_SERVER_PORT to a free port and restart the controller.'
+        return ValueError(f'{reason} Log: {path}')
+
+    async def ensure(self):
+        async with self.lock:
+            owned = self.process is not None and self.process.poll() is None
+            if owned and (await self.status())["running"]:
+                return
+            if not owned:
+                # Never adopt an unrelated service, even if it has a /models route.
+                with socket.socket() as probe:
+                    try:
+                        probe.bind(('127.0.0.1', self.port))
+                    except OSError as exc:
+                        raise ValueError(
+                            f'Local inference port {self.port} is unavailable: {exc}. '
+                            'Set LAB_LOCAL_SERVER_PORT to a free port and restart the controller, '
+                            'or configure an external server URL in Models & execution.'
+                        ) from exc
+            if not self.installed():
+                raise ValueError(
+                    "Local weights are not installed. Run scripts/install_local_models.py first."
+                )
+            command, env = self.command()
+            if self.process is None or self.process.poll() is not None:
+                with (self.root / "server.log").open("ab", buffering=0) as log:
+                    self.log_offset = log.tell()
+                    self.process = subprocess.Popen(
+                        command,
+                        cwd=self.root,
+                        env=env,
+                        stdin=subprocess.DEVNULL,
+                        stdout=log,
+                        stderr=subprocess.STDOUT,
+                        start_new_session=True,
+                    )
+            for _ in range(100):
+                if self.process.poll() is not None:
+                    raise self.failure(f"Local server exited ({self.process.returncode}).")
+                if (await self.status())["running"]:
+                    return
+                await asyncio.sleep(0.1)
+            raise ValueError(
+                "Local server is still starting; inspect data/local-inference/server.log and retry."
+            )
+
+    async def close(self):
+        async with self.lock:
+            if self.process is not None:
+                if self.process.poll() is None:
+                    os.killpg(self.process.pid, signal.SIGTERM)
+                    try:
+                        await asyncio.wait_for(asyncio.to_thread(self.process.wait), 10)
+                    except asyncio.TimeoutError:
+                        os.killpg(self.process.pid, signal.SIGKILL)
+                        await asyncio.to_thread(self.process.wait)
+                self.process = None

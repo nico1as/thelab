@@ -126,7 +126,7 @@ async def test_uncertain_action_is_not_replayed_after_restart(runtime):
 
 
 @pytest.mark.asyncio
-async def test_delivery_interrupts_remaining_tool_actions(runtime):
+async def test_explicit_invalidation_interrupts_remaining_tool_actions(runtime):
     r, p = runtime
     r.store.patch(
         p["director"],
@@ -138,7 +138,7 @@ async def test_delivery_interrupts_remaining_tool_actions(runtime):
             }
         ],
     )
-    r.message(p["id"], "human", "Stop cette piste", kind="decision")
+    r.message(p["id"], "human", "Stop cette piste", kind="decision", interrupt=True)
     await r.execute_pending(p["director"])
     assert not (r.workspace(p["id"]) / "obsolete.txt").exists()
     assert r.store.inbox(p["director"])

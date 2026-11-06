@@ -1,0 +1,31 @@
+{
+  "package": "ace-builds",
+  "version": "1.44.0",
+  "source": "https://registry.npmjs.org/ace-builds/-/ace-builds-1.44.0.tgz",
+  "integrity": "sha512-PFNMSYqFdEUkul2Ntud0HvA09AgY+F1ag0UYdpMH60wNI/qOA8cB8tlTgoALMEwIdUPJK2CjrIQ7OnbiSS/ugQ==",
+  "files": [
+    "ace.js",
+    "theme-textmate.js",
+    "ext-searchbox.js",
+    "mode-python.js",
+    "mode-markdown.js",
+    "mode-javascript.js",
+    "mode-typescript.js",
+    "mode-json.js",
+    "mode-yaml.js",
+    "mode-toml.js",
+    "mode-html.js",
+    "mode-css.js",
+    "mode-sh.js",
+    "mode-sql.js",
+    "mode-c_cpp.js",
+    "mode-rust.js",
+    "mode-golang.js",
+    "mode-java.js",
+    "mode-xml.js",
+    "mode-dockerfile.js",
+    "mode-text.js",
+    "mode-diff.js",
+    "mode-r.js"
+  ]
+}

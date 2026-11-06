@@ -66,19 +66,62 @@ async def test_recovery_schedule_survives_restart_without_busy_retry(team):
         await asyncio.gather(task, return_exceptions=True)
         assert task.cancelled()
         restored.retry_model_responses(p["id"])
-        assert restored.tasks[a["id"]] is task
+        assert a["id"] not in restored.tasks  # Finished/cancelled tasks are released, not retained.
     finally:
         await restored.close()
 
 
-def test_repeated_invalid_replies_back_off_without_spamming_chat(team):
+def test_repeated_invalid_replies_pause_at_one_incident_budget(team):
     r, p, a = team
-    delays = []
-    for _ in range(8):
-        r.defer_model_response(a["id"], unusable())
-        delays.append(round(r.store.get(a["id"])["retry_at"] - time.time()))
-    assert delays == [30, 60, 120, 240, 300, 300, 300, 300]
-    assert len(r.store.list("message", p["id"])) == 1
+    history = r.store.get(a['id'])['history']
+    r.defer_model_response(a['id'], unusable())  # Three invalid model calls.
+    assert r.store.get(a['id'])['provider_attempts'] == 3
+    restored = Runtime(r.s)
+    try:
+        restored.defer_model_response(a['id'], unusable())
+        state = restored.store.get(a['id'])
+        assert state['provider_attempts'] == 6
+        assert state['status'] == 'paused' and state['retry_at'] is None
+        assert state['history'] == history and not state['pending']
+        assert restored.store.get(p['director'])['status'] == 'idle'
+        assert len(restored.store.list('message', p['id'])) == 2
+    finally:
+        restored.store.close()
+
+
+@pytest.mark.asyncio
+async def test_transport_and_invalid_replies_share_budget_and_manual_resume_resets_it(team):
+    r, p, a = team
+    r.closing = True  # Exercise state and inbox without starting paid inference.
+    r.defer_model_response(a['id'], unusable())
+    transport = ModelResponseError('Temporary network failure', {
+        'retryable': True, 'failure_kind': 'transport', 'finish_reason': 'TimeoutError', 'attempt': 1})
+    for expected in (4, 5, 6):
+        r.defer_model_response(a['id'], transport)
+        assert r.store.get(a['id'])['provider_attempts'] == expected
+    assert r.store.get(a['id'])['status'] == 'paused'
+    await r.agent_action(a['id'], 'resume')
+    state = r.store.get(a['id'])
+    assert state['provider_attempts'] == 0 and state['provider_failures'] == 0
+    assert state['retry_at'] is None and state['provider_incident'] is None
+    assert r.store.inbox(a['id'])
+
+
+@pytest.mark.asyncio
+async def test_parent_lifecycle_cannot_bypass_exhausted_recovery_but_human_can_resume(team):
+    r, p, a = team
+    r.closing = True
+    r.defer_model_response(a['id'], unusable())
+    r.defer_model_response(a['id'], unusable())
+    await r.manage_agent(a['id'], 'sleep', actor=p['director'])
+    await r.manage_agent(a['id'], 'wake', actor=p['director'])
+    await r.run(a['id'])  # Must return before any context counting or provider call.
+    assert r.store.get(a['id'])['status'] == 'paused'
+    assert r.store.get(a['id'])['provider_attempts'] == 6
+    await r.manage_agent(a['id'], 'sleep', actor=p['director'])
+    await r.agent_action(a['id'], 'resume')
+    assert r.store.get(a['id'])['status'] == 'idle'
+    assert r.store.get(a['id'])['provider_attempts'] == 0
 
 
 @pytest.mark.asyncio
@@ -99,6 +142,31 @@ def test_provider_refusal_is_not_retried_automatically(team):
     assert state["status"] == "paused"
     assert state["retry_at"] is None
     assert r.store.get(p["director"])["status"] == "idle"
+
+
+@pytest.mark.asyncio
+async def test_truncated_summary_increases_persisted_limit_without_replacing_history(team):
+    r, p, a = team
+    history = [{"role": "user", "parts": [{"text": "Keep the original mission and evidence."}]}]
+    r.store.patch(a["id"], history=history)
+    incident = unusable("MAX_TOKENS")
+    incident.diagnostic.update(stage="summary", max_output_tokens=3500)
+    r.defer_model_response(a["id"], incident)
+    assert r.store.get(a["id"])["summary_output_limit"] == 7000
+    assert r.store.get(a["id"])["history"] == history
+    restored = Runtime(r.s)
+    try:
+        assert restored.store.get(a["id"])["summary_output_limit"] == 7000
+        assert restored.store.get(a["id"])["history"] == history
+    finally:
+        await restored.close()
+    # Ceiling growth is bounded even across repeated recovery rounds.
+    incident.diagnostic["max_output_tokens"] = 65536
+    r.defer_model_response(a["id"], incident)
+    assert r.store.get(a["id"])["summary_output_limit"] == 65536
+    # A complete, human-authored checkpoint exercises the persistence reset.
+    r.save_compaction(r.store.get(a["id"]), "Mission and evidence retained.", [])
+    assert r.store.get(a["id"])["summary_output_limit"] is None
 
 
 def test_repair_notice_preserves_stop_and_does_not_fabricate_model_history():

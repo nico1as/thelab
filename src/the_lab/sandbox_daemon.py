@@ -67,12 +67,13 @@ class Job:
         save(self.state)
         threading.Thread(target=self.watch, daemon=True).start()
 
-    def stop(self, reason="Stopped by operator"):
-        if self.process.poll() is not None or self.reason:
+    def stop(self, reason="Stopped by operator", immediate=False):
+        # Descendants may still own the PTY after their original shell exits.
+        if self.reason:
             return
         self.reason = reason
         try:
-            os.killpg(self.process.pid, signal.SIGTERM)
+            os.killpg(self.process.pid, signal.SIGKILL if immediate else signal.SIGTERM)
         except ProcessLookupError:
             return
 
@@ -80,15 +81,18 @@ class Job:
             try:
                 self.process.wait(timeout=3)
             except subprocess.TimeoutExpired:
-                try:
-                    os.killpg(self.process.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
+                pass
+            try:
+                os.killpg(self.process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
 
         threading.Thread(target=force, daemon=True).start()
 
     def watch(self):
         timeout = self.state.get("timeout", 600)
+        limit = self.state.get("output_limit_bytes", 32_000_000)
+        written = 0
         log = ROOT / self.state["id"] / "output.log"
         try:
             with log.open("ab", buffering=0) as output:
@@ -103,6 +107,13 @@ class Job:
                         if not chunk:
                             break
                         output.write(chunk)
+                        written += len(chunk)
+                        if limit and written >= limit and not self.reason:
+                            # Stop generation at its source. Keep every byte read, including
+                            # PTY output drained during termination; never silently crop a log.
+                            self.stop("Command output limit reached; process stopped to protect project "
+                                      "storage. Full captured output is preserved. Inspect the cause "
+                                      "before retrying or increasing the configured limit.", immediate=True)
                     elif self.process.poll() is not None:
                         break
             code = self.process.wait()
@@ -111,6 +122,7 @@ class Job:
                 exit_code=code,
                 ended=time.time(),
                 error=self.reason,
+                output_bytes=written,
             )
         except Exception as exc:
             self.state.update(status="failed", error=str(exc), ended=time.time())
@@ -123,12 +135,13 @@ class Job:
             os.close(self.master)
             with LOCK:
                 save(self.state)
+                JOBS.pop(self.state["id"], None)
 
 
 def dispatch(data):
     op = data["op"]
     if op == "health":
-        return {"ready": True}
+        return {"ready": True, "supervisor_version": 4}
     key = data["id"]
     if not key.isalnum() or len(key) > 80:
         raise ValueError("Invalid job identifier")
@@ -143,7 +156,7 @@ def dispatch(data):
         path = ROOT / key / "state.json"
         return json.loads(path.read_text()) if path.exists() else {"status": "missing"}
     job = JOBS.get(key)
-    if not job or job.process.poll() is not None:
+    if not job:
         raise ValueError("Job is not running")
     if op == "stop":
         job.stop()
@@ -167,6 +180,27 @@ class Handler(socketserver.StreamRequestHandler):
 
 
 if __name__ == "__main__":
+    # A persistent container needs an init: reap orphaned grandchildren without
+    # stealing Popen's direct-child wait statuses from the supervisor threads.
+    if os.getpid() == 1:
+        supervisor = os.fork()
+        if supervisor:
+
+            def forward(signum, _frame):
+                try:
+                    os.kill(supervisor, signum)
+                except ProcessLookupError:
+                    pass
+
+            signal.signal(signal.SIGTERM, forward)
+            signal.signal(signal.SIGINT, forward)
+            while True:
+                try:
+                    pid, status = os.waitpid(-1, 0)
+                except InterruptedError:
+                    continue
+                if pid == supervisor:
+                    raise SystemExit(os.waitstatus_to_exitcode(status))
     ROOT.mkdir(exist_ok=True)
     for name in ("tmp", "home"):
         (Path("/project/.thelab") / name).mkdir(parents=True, exist_ok=True)

@@ -21,6 +21,32 @@ def team(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_budget_pause_explains_cause_once_and_clears_on_explicit_resume(team):
+    r, p, *_ = team
+    r.store.patch(p["id"], disk_used=6_314_375_723)
+    assert await r.pause_for_budget(p["id"])
+    state = r.store.get(p["id"])
+    assert state["paused"] and state["pause_cause"] == "budget"
+    assert "6.31 GB" in state["pause_reason"] and "5.00 GB" in state["pause_reason"]
+    assert all("automatically" in a["activity"] for a in r.store.list("agent", p["id"]))
+    messages = r.store.list("message", p["id"])
+    assert [m["kind"] for m in messages] == ["question", "control"]
+    assert not await r.pause_for_budget(p["id"])
+    assert len(r.store.list("message", p["id"])) == 2
+    with pytest.raises(ValueError, match="storage limit"):
+        await r.project_action(p["id"], "resume")
+    # Limits remain user-controlled; increasing one does not itself resume the project.
+    r.store.patch(p["id"], disk_bytes=10_000_000_000)
+    assert r.store.get(p["id"])["paused"]
+    # Closing suppresses scheduling while exercising the real resume transition.
+    r.closing = True
+    await r.project_action(p["id"], "resume")
+    assert not r.store.get(p["id"])["paused"]
+    assert r.store.get(p["id"])["pause_reason"] is None
+    assert r.store.get(p["id"])["pause_cause"] is None
+
+
+@pytest.mark.asyncio
 async def test_stop_cancels_entire_team_and_survives_restart(team):
     r, p, *_ = team
     history = [{"role": "user", "parts": [{"text": "Original objective"}]}]

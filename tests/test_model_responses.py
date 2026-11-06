@@ -25,6 +25,7 @@ def test_empty_or_thought_only_content_is_never_completion(content):
     status = classify({"candidates": [{"finish_reason": "STOP", "content": content}]})
     assert not status["accepted"]
     assert status["retryable"]
+    assert status["failure_kind"] == "empty_response"
 
 
 def test_missing_candidate_is_retryable():
@@ -59,6 +60,25 @@ def test_thinking_exhaustion_is_recorded_and_partial_tool_is_not_executed():
     assert not status["accepted"] and status["retryable"]
     assert status["usage"] == {"input": 1000, "output": 8192}
     assert status["thought_tokens"] == 8192
+    assert status["failure_kind"] == "output_limit"
+
+
+def test_diagnostic_preserves_shape_without_exposing_content_or_signatures():
+    status = classify(
+        {
+            "candidates": [
+                {
+                    "finish_reason": "STOP",
+                    "content": {
+                        "parts": [{"text": "", "thought_signature": "c2VjcmV0LXNpZ25hdHVyZQ=="}]
+                    },
+                }
+            ]
+        }
+    )
+    assert status["part_fields"] == [["text", "thought_signature"]]
+    assert status["failure_kind"] == "empty_response"
+    assert "c2VjcmV0" not in str(status) and "secret-signature" not in str(status)
 
 
 @pytest.mark.parametrize("reason", ["SAFETY", "RECITATION", "PROHIBITED_CONTENT", "SPII", "BLOCKLIST"])

@@ -7,3 +7,7 @@ __pycache__/
 *.egg-info/
 dist/
 artifacts/
+# VS Code extension build outputs
+extensions/thelab-vscode/node_modules/
+extensions/thelab-vscode/media/
+extensions/thelab-vscode/*.vsix

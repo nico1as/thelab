@@ -1,18 +1,36 @@
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from .inference_catalog import DEFAULT_LOCAL_PORT, DEFAULT_LOCAL_URL
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="LAB_", env_file=".env", extra="ignore")
     data_dir: Path = Path("data")
     google_project: str = "prj-b3e6-atlantis-dev-dbfb"
-    google_location: str = "europe-west4"
+    google_location: str = "eu"
     credentials_file: Path | None = Field(
         default=None, validation_alias="GOOGLE_APPLICATION_CREDENTIALS"
     )
-    model: str = "gemini-2.5-pro"
+    provider: Literal["gemini", "local"] = "gemini"
+    model: str = "gemini-3.7-flash"
+    thinking_level: Literal["auto", "low", "medium", "high"] = "auto"
+    local_base_url: str = DEFAULT_LOCAL_URL
+    local_server_port: int = Field(default=DEFAULT_LOCAL_PORT, ge=1024, le=65535)
+    local_model: str = "qwen3-coder"
+    local_context_chars: int = Field(default=48_000, ge=8000)
+    # Legacy character settings only size supplemental excerpts, never trigger compaction.
+    local_context_tokens: int = Field(default=32768, ge=4096, le=1_000_000)
+    context_window_tokens: int = Field(default=131072, ge=8192, le=2_000_000)
+    local_thinking: bool = False
+    local_output_tokens: int = Field(default=4096, ge=512, le=32768)
+    local_parallel_requests: int = Field(default=1, ge=1, le=16)
+    local_timeout_seconds: int = Field(default=300, ge=10, le=3600)
+    command_wait_seconds: float = Field(default=1, ge=0, le=10)
+    job_output_bytes: int = Field(default=32_000_000, ge=65536, le=1_000_000_000)
     docker_host: str = "unix:///var/run/docker.sock"
     sandbox_image: str = "the-lab-sandbox:local"
     userns: str = ""
@@ -26,3 +44,11 @@ class Settings(BaseSettings):
     model_response_attempts: int = Field(default=3, ge=1, le=3)
     input_usd_per_million: float = Field(default=0, ge=0)
     output_usd_per_million: float = Field(default=0, ge=0)
+
+    @property
+    def active_model(self):
+        return self.local_model if self.provider == "local" else self.model
+
+    @property
+    def active_context_chars(self):
+        return self.local_context_chars if self.provider == "local" else self.context_chars

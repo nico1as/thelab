@@ -1,0 +1,61 @@
+{
+  "name": "thelab",
+  "displayName": "THELAB",
+  "description": "Your THELAB team room alongside native files and terminals.",
+  "version": "0.1.0",
+  "publisher": "thelab-local",
+  "license": "UNLICENSED",
+  "engines": {
+    "vscode": "^1.100.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "main": "./extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "extensionKind": [
+    "workspace"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false
+    }
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "thelab.openRoom",
+        "title": "THELAB: Open Room"
+      },
+      {
+        "command": "thelab.openProject",
+        "title": "THELAB: Open Project Folder"
+      },
+      {
+        "command": "thelab.openTerminal",
+        "title": "THELAB: Open Local Terminal"
+      }
+    ],
+    "configuration": {
+      "title": "THELAB",
+      "properties": {
+        "thelab.controllerUrl": {
+          "type": "string",
+          "default": "http://127.0.0.1:8001",
+          "scope": "machine",
+          "description": "Existing THELAB controller. This prototype supports loopback HTTP only, on the extension host machine."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "node scripts/build.js",
+    "test": "node --test test/transport.test.js",
+    "package": "npm run build && vsce package --no-dependencies --allow-missing-repository --skip-license"
+  },
+  "devDependencies": {
+    "@vscode/vsce": "^3.6.2"
+  }
+}

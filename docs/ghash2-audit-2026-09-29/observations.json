@@ -1,0 +1,132 @@
+{
+  "observed_at_utc": "2026-09-29T09:18:32.520271+00:00",
+  "project": "6de1908c8bc64aca",
+  "events": {
+    "agent.created": 3,
+    "message": 517,
+    "agent.updated": 4488,
+    "model.response": 1015,
+    "tool.started": 1014,
+    "job.started": 481,
+    "tool.completed": 1013,
+    "job.updated": 480,
+    "context.compacted": 134,
+    "file.changed": 48
+  },
+  "tools": {
+    "command": 484,
+    "job": 111,
+    "chat": 16,
+    "write_file": 51,
+    "spawn_agent": 2,
+    "files": 333,
+    "yield_work": 8,
+    "edit_file": 7,
+    "append_file": 1
+  },
+  "messages": [
+    {
+      "sender": "human",
+      "kind": "message",
+      "count": 10
+    },
+    {
+      "sender": "system",
+      "kind": "job",
+      "count": 480
+    },
+    {
+      "sender": "Director",
+      "kind": "message",
+      "count": 11
+    },
+    {
+      "sender": "Director",
+      "kind": "assignment",
+      "count": 2
+    },
+    {
+      "sender": "Director",
+      "kind": "result",
+      "count": 7
+    },
+    {
+      "sender": "SearchEngineer",
+      "kind": "message",
+      "count": 3
+    },
+    {
+      "sender": "DomainOptimizer",
+      "kind": "message",
+      "count": 1
+    },
+    {
+      "sender": "SearchEngineer",
+      "kind": "result",
+      "count": 1
+    },
+    {
+      "sender": "DomainOptimizer",
+      "kind": "error",
+      "count": 1
+    },
+    {
+      "sender": "Director",
+      "kind": "error",
+      "count": 1
+    }
+  ],
+  "failures": [
+    {
+      "tool": "write_file",
+      "error": "ValueError: Replacing an existing file requires a complete current read and its expected_revision. Read all pages or use edit_file for a targeted change; never replace from an excerpt.",
+      "count": 11
+    },
+    {
+      "tool": "job",
+      "error": "Command timeout",
+      "count": 11
+    },
+    {
+      "tool": "command",
+      "error": "ValueError: Path must stay inside the project, outside internal directories",
+      "count": 3
+    },
+    {
+      "tool": "chat",
+      "error": "ValueError: Reply must belong to this conversation",
+      "count": 1
+    },
+    {
+      "tool": "job",
+      "error": "KeyError: 'j51c5195b06ee4803'",
+      "count": 1
+    }
+  ],
+  "agents": [
+    {
+      "id": "b0346a76f98d47b8",
+      "name": "Director",
+      "status": "failed",
+      "activity": "Intervention or resume required",
+      "compactions": 5,
+      "error": "TransportError: HTTPSConnectionPool(host='oauth2.googleapis.com', port=443): Max retries exceeded with url: /token (Caused by NameResolutionError(\"HTTPSConnection(host='oauth2.googleapis.com', port=443): Failed to resolve 'oauth2.googleapis.com' ([Errno -3] Temporary failure in name resolution)\"))"
+    },
+    {
+      "id": "8117ddadaf7a413f",
+      "name": "SearchEngineer",
+      "status": "working",
+      "activity": "Monitoring a command",
+      "compactions": 59,
+      "error": null
+    },
+    {
+      "id": "f2e6f87dede5435f",
+      "name": "DomainOptimizer",
+      "status": "failed",
+      "activity": "Intervention or resume required",
+      "compactions": 70,
+      "error": "TransportError: HTTPSConnectionPool(host='oauth2.googleapis.com', port=443): Max retries exceeded with url: /token (Caused by NameResolutionError(\"HTTPSConnection(host='oauth2.googleapis.com', port=443): Failed to resolve 'oauth2.googleapis.com' ([Errno -3] Temporary failure in name resolution)\"))"
+    }
+  ]
+}
