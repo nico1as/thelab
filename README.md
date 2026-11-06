@@ -27,9 +27,21 @@ L’application écoute uniquement sur loopback. Pour y accéder depuis un autre
 
 ## Modèles et améliorations du harness
 
-Gemini 3.7 Flash est validé sur Vertex `eu`. Le contrôleur peut aussi utiliser un serveur local llama.cpp pour Qwen3-Coder, sans repli cloud. Le modèle et son niveau de réflexion se choisissent directement sous la saisie du chat. Le changement attend la fin des actions en cours, sans arrêter les commandes. Les réglages détaillés restent dans **Project settings → Models & execution · all projects**. Les valeurs enregistrées dans `data/inference.json` ont priorité sur `.env`.
+Gemini 3.7 Flash est validé sur Vertex `eu`. Chaque agent possède désormais son propre modèle et niveau de réflexion, choisis uniquement par l’humain depuis sa carte. Un enfant hérite du choix de son parent à sa création. Un changement attend la fin du tour outil/modèle en cours ; les commandes continuent. Le choix global sert de défaut aux nouveaux projets et ne remplace pas les choix des équipes existantes. `data/inference.json` conserve ces défauts, prioritaires sur `.env`.
 
 Commandes courtes avec résultat immédiat, arrêt explicite des logs excessifs, lecture PDF, références de sources conservées après compression et diagnostics d’échecs répétés : voir [configuration, limites et validations](docs/harness-evidence-and-local.md). Qwen3.8 27B et Qwen3-Coder 30B-A3B sont maintenant installés et validés sur le GPU de cette machine. Cliquer sur le nom du modèle dans le chat pour choisir un preset ou un nouvel identifiant. Voir [modèles locaux, mesures et changement de modèle](docs/local-models.md). Sur une autre machine, le script d’installation récupère les poids et le moteur CUDA.
+
+## Modèles mixtes, exécution et histoire du projet
+
+Une équipe peut mélanger plusieurs modèles Gemini avec un type de modèle local installé (Qwen ou Gemma). Les appels cloud restent parallèles ; les appels locaux passent dans une file explicite, pour respecter l’unique moteur GPU. Le budget financier reste commun au projet, avec attribution par modèle. Aucun agent ne peut changer son propre modèle et aucun repli cloud n’est automatique. Lors d’un changement vers un contexte plus petit, les anciens tours sont résumés par fragments compatibles ; les dernières demandes humaines restent intactes et les originaux archivés.
+
+**Run / test** ouvre un panneau redimensionnable à côté du chat. Il contient l’éditeur à onglets, la recherche de fichiers (`Ctrl/Cmd+P`), un terminal xterm.js, les commandes sauvegardées et les prévisualisations. **Project container** réutilise les dépendances des agents ; **My machine** utilise l’environnement de la machine. L’humain peut lancer ses commandes directement. Une commande sur la machine demandée par un agent exige une approbation explicite pour cette invocation exacte ; une modification ou relance exige une nouvelle approbation. L’agent peut attendre cet événement sans appels modèle de surveillance.
+
+Les agents peuvent publier un point d’entrée avec `publish_entrypoint`, ou un fichier à montrer avec `attachment(operation="publish")`. Les services HTTP ont une prévisualisation sur une origine locale séparée, sans accès au contrôleur. Les services WebSocket et les pages exigeant un stockage/cookie d’origine ne sont pas pris en charge par cette première prévisualisation isolée ; leur code reste exécutable dans le terminal. Les terminaux/services comptent dans la limite de commandes du projet.
+
+Le bouton de pièce jointe, le glisser-déposer et le collage d’image acceptent documents, code, images, audio et vidéo. La limite par fichier est de 100 Mio, ajustable via `LAB_ATTACHMENT_MAX_BYTES`. Le fichier est partagé à l’équipe, même si son message reste privé. Une copie de travail se trouve sous `attachments/` ; l’original immuable est conservé séparément et compte également dans le stockage du projet. Le modèle destinataire reçoit seulement les médias pertinents. Gemini peut traiter nativement les formats pris en charge ; les adaptateurs locaux signalent leur limitation au texte. Les limites propres au fournisseur continuent de s’appliquer. Voir la [référence officielle des entrées Gemini](https://docs.cloud.google.com/gemini-enterprise-agent-platform/reference/models/inference).
+
+**History** propose une chronologie et un graphe navigable reliant les sources effectivement enregistrées : messages, réponses, délégations, appels, commandes, publications et décisions de configuration. Le détail indique les preuves disponibles ; « in context » ne prouve pas qu’un message a causé une décision. Les anciens projets peuvent manquer de liens ou de versions de fichiers. Cette vue consulte l’histoire : elle ne relance pas les commandes et ne restaure pas le projet. Elle expose les explications publiques, jamais un raisonnement interne privé.
 
 ## Collaborer
 
@@ -62,6 +74,8 @@ data/
     .thelab/                  environnement Python partagé, home, temporaire
   runtime/<id>/<job>/          état et sortie de chaque commande
   history/<agent>/             historiques originaux avant compression
+  assets/<project>/<id>/       originaux immuables des pièces jointes et publications
+  host-runtime/<project>/      superviseur et sorties des commandes sur la machine
 ```
 
 Les fichiers du projet ne sont pas une synchronisation différée : le conteneur travaille sur le même dossier monté. Les documents de mémoire sont relus à chaque appel du modèle. Les discussions et hypothèses pertinentes doivent être consolidées dans ces fichiers ; toute la conversation n’est pas réinjectée à tous les agents.
@@ -81,8 +95,7 @@ La compression crée un résumé factuel via Gemini et conserve l’historique o
 ## Limites explicites de cette première tranche
 
 - Workspace partagé, sans fusion automatique de worktrees. Les agents doivent se répartir les fichiers. L’édition textuelle exacte détecte certains conflits ; elle ne protège pas contre toutes les courses avec des commandes shell concurrentes.
-- Le terminal affiche le flux réel et accepte des entrées, mais n’est pas un émulateur complet pour les applications plein écran.
-- Les services sont supervisés ; il n’y a pas encore de proxy de prévisualisation HTTP, de navigateur intégré aux outils agent, ni d’ordonnanceur GPU.
+- Les services HTTP sont prévisualisables ; pas encore de proxy WebSocket, de navigateur intégré aux outils agent, ni d’ordonnanceur GPU.
 - Budget initial : 30 USD, tokens sans plafond, stockage global de 5 Go. Le coût est une estimation avec tarifs configurés, pas une facture fournisseur. Sans tarifs, l’interface l’indique et ne prétend pas appliquer le plafond financier. Le contrôle du disque est périodique, pas un quota noyau dur.
 - Les statistiques de fichiers mesurent les changements du projet pendant une période de travail : des changements concurrents peuvent être comptés dans plusieurs bilans. Une validation référencée signifie que des commandes ont réussi, pas que le résultat est scientifiquement prouvé.
 - Pas de push Git distant, de compatibilité avec les anciennes bases, ni de promesse d’autonomie validée sur 72 heures.
@@ -92,8 +105,9 @@ La compression crée un résumé factuel via Gemini et conserve l’historique o
 ```bash
 uv run --frozen --extra dev pytest -q
 LAB_CONTAINER_TESTS=1 uv run --frozen --extra dev pytest tests/test_sandbox.py -q
-# Serveur lancé sur 8001, Chrome présent :
-uv run --frozen --extra dev python scripts/check_browser.py
+# Chrome et socket conteneur disponibles ; projets de test isolés :
+uv run --frozen --extra dev python scripts/check_workbench_browser.py
+uv run --frozen --extra dev python scripts/check_working_notes_browser.py
 # Consomme de vrais appels Vertex AI ; conserve son projet pour inspection :
 uv run --frozen --extra dev python scripts/check_live.py
 uv run --frozen --extra dev python scripts/check_resume.py

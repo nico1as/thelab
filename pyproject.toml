@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "the-lab-io"
-version = "0.2.0"
+version = "0.6.0"
 description = "A shared workspace for humans and persistent AI collaborators"
 requires-python = ">=3.11"
 dependencies = ["fastapi>=0.115,<1", "uvicorn>=0.30,<1", "google-genai>=2.24,<3", "docker>=7,<8", "pydantic-settings>=2,<3", "httpx>=0.28,<1"]

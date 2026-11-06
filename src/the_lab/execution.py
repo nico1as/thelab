@@ -9,6 +9,8 @@ from pathlib import Path
 import docker
 from docker.errors import DockerException, NotFound
 
+from . import files
+
 
 class Sandbox:
     def __init__(self, settings):
@@ -28,13 +30,13 @@ class Sandbox:
         return self.root / "runtime" / pid
 
     def rpc(self, pid, data):
-        fd = os.open(self.control(pid), os.O_RDONLY | os.O_DIRECTORY)
+        fd = os.open(self.control(pid), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
             with socket.socket(socket.AF_UNIX) as conn:
-                conn.settimeout(15)
+                conn.settimeout(30 if data.get("op") == "http" else 15)
                 conn.connect(f"/proc/self/fd/{fd}/control.sock")
                 conn.sendall(json.dumps(data).encode() + b"\n")
-                response = json.loads(conn.makefile("rb").readline(2_000_000))
+                response = json.loads(conn.makefile("rb").readline(12_000_000))
                 if "error" in response:
                     raise ValueError(response["error"])
                 return response["result"]
@@ -52,22 +54,23 @@ class Sandbox:
                     health = self.rpc(pid, {"op": "health"})
                 except (OSError, ValueError):
                     # Starting containers may not have bound their socket yet.
-                    health = {"supervisor_version": 4}
-                if health.get("supervisor_version", 0) < 4:
+                    health = {"supervisor_version": 5}
+                if health.get("supervisor_version", 0) < 5:
                     states = [
-                        json.loads(path.read_text()) for path in self.control(pid).glob("*/state.json")
+                        json.loads(files.read_text(self.control(pid), path.relative_to(self.control(pid)),
+                                                   internal=True))
+                        for path in self.control(pid).glob("*/state.json")
                     ]
                     # Upgrade only at a safe boundary. No running command is stopped.
                     if not any(s.get("status") == "running" for s in states):
-                        (self.control(pid) / "supervisor.py").write_bytes(
-                            Path(__file__).with_name("sandbox_daemon.py").read_bytes()
-                        )
+                        files.write_bytes(self.control(pid), "supervisor.py",
+                                          Path(__file__).with_name("sandbox_daemon.py").read_bytes())
                         container.restart(timeout=5)
             except NotFound:
                 control = self.control(pid)
                 control.mkdir(parents=True, exist_ok=True)
                 program = control / "supervisor.py"
-                program.write_bytes(Path(__file__).with_name("sandbox_daemon.py").read_bytes())
+                files.write_bytes(control, "supervisor.py", Path(__file__).with_name("sandbox_daemon.py").read_bytes())
                 suffix = ",z" if self.s.selinux else ""
                 scratch = workspace / ".thelab" / "tmp"
                 scratch.mkdir(parents=True, exist_ok=True)
@@ -113,7 +116,12 @@ class Sandbox:
             raise RuntimeError("Sandbox not ready: " + container.logs(tail=20).decode(errors="replace"))
 
     async def start(self, pid, workspace, jid, command, cwd=".", timeout=600):
-        await asyncio.to_thread(self.ensure, pid, workspace)
+        preparation = asyncio.create_task(asyncio.to_thread(self.ensure, pid, workspace))
+        try:
+            await asyncio.shield(preparation)
+        except asyncio.CancelledError:
+            await asyncio.gather(preparation, return_exceptions=True)
+            raise
         launch = asyncio.create_task(
             asyncio.to_thread(
                 self.rpc,
@@ -137,9 +145,9 @@ class Sandbox:
 
         def check():
             health = self.rpc(pid, {"op": "health"})
-            if health.get("supervisor_version", 0) < 4:
+            if health.get("supervisor_version", 0) < 5:
                 health = self.ensure(pid, self.root / "projects" / pid)
-            if health.get("supervisor_version", 0) >= 4:
+            if health.get("supervisor_version", 0) >= 5:
                 self.upgraded.add(pid)
 
         try:
@@ -149,10 +157,10 @@ class Sandbox:
             return
 
     async def inspect(self, pid, jid):
-        path = self.control(pid) / jid / "state.json"
-        if not path.exists():
+        try:
+            state = json.loads(files.read_text(self.control(pid), f"{jid}/state.json", internal=True))
+        except FileNotFoundError:
             return {"status": "missing"}
-        state = json.loads(path.read_text())
         if state["status"] == "running":
             try:
                 await asyncio.to_thread(self.rpc, pid, {"op": "health"})
@@ -161,8 +169,10 @@ class Sandbox:
         return state
 
     def output(self, pid, jid, offset=0, limit=64000):
-        path = self.control(pid) / jid / "output.log"
-        if not path.exists():
+        try:
+            stream = files.open_regular(self.control(pid), f"{jid}/output.log", internal=True)
+            f = stream.__enter__()
+        except FileNotFoundError:
             return {
                 "text": "",
                 "offset": 0,
@@ -171,11 +181,12 @@ class Sandbox:
                 "truncated": False,
                 "next_offset": None,
             }
-        with path.open("rb") as f:
-            f.seek(max(0, offset if offset >= 0 else path.stat().st_size + offset))
+        try:
+            total = os.fstat(f.fileno()).st_size
+            f.seek(max(0, offset if offset >= 0 else total + offset))
             start = f.tell()
-            data = f.read(limit)
-            end, total = f.tell(), path.stat().st_size
+            data = f.read(min(2_000_000, max(1, limit)))
+            end, total = f.tell(), os.fstat(f.fileno()).st_size
             return {
                 "text": data.decode(errors="replace"),
                 "offset": end,
@@ -184,6 +195,8 @@ class Sandbox:
                 "truncated": start > 0 or end < total,
                 "next_offset": end if end < total else None,
             }
+        finally:
+            stream.__exit__(None, None, None)
 
     async def action(self, pid, jid, operation, **data):
         return await asyncio.to_thread(self.rpc, pid, {"op": operation, "id": jid, **data})

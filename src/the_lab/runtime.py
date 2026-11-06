@@ -6,7 +6,8 @@ import shlex
 import time
 from contextlib import asynccontextmanager
 
-from . import discussions, files, message_context
+from . import agent_inference, discussions, files, message_context, workbench_tools
+from .assets import Assets, history_parts
 from .channels import can_read, pair_channel, participants
 from .communication import Communication, validate_tool_arguments
 from .context_window import ContextCapacityError, complete_suffix
@@ -18,6 +19,7 @@ from .memory import Memory
 from .model import TOOLS, Gemini, ModelResponseError, transient_provider_error
 from .resources import Resources
 from .store import Store, uid
+from .workbench import Workbench
 
 # One incident budget, shared by empty/malformed responses and transport failures.
 # Provider-internal HTTP retries are separate from these generation attempts.
@@ -38,6 +40,8 @@ class Runtime:
         self.explorer = Explorer(self.store, self.root, self.resources)
         self.model = LocalModel(settings) if settings.provider == "local" else Gemini(settings)
         self.sandbox = Sandbox(settings)
+        self.assets = Assets(self)
+        self.workbench = Workbench(self)
         self.tasks = {}
         self.monitor_task = None
         self.closing = False
@@ -46,6 +50,69 @@ class Runtime:
         self.inference_waiters = set()
         self.inference_switch_task = None
         self.inference_switch = None
+        self.providers = {}
+        self.local_server = None
+        # The owned router has one resident-model slot. Keep complete requests
+        # (including their retries) exclusive, independently of cloud requests.
+        self.local_inference_lock = asyncio.Lock()
+        self.local_busy = None
+        self.monitor_errors = {}
+
+    def agent_settings(self, agent):
+        a = self.store.get(agent, "agent", metadata_only=True) if isinstance(agent, str) else agent
+        return agent_inference.configured(self.s, a.get("inference") or agent_inference.selection(self.s))
+
+    def agent_inference(self, aid):
+        return agent_inference.selection(self.agent_settings(aid))
+
+    def model_for(self, aid):
+        settings = self.agent_settings(aid)
+        key = agent_inference.cache_key(settings)
+        if key not in self.providers:
+            self.providers[key] = LocalModel(settings) if settings.provider == "local" else Gemini(settings)
+        return self.providers[key]
+
+    def set_agent_inference(self, aid, updates):
+        """Human API only. A running model/tool round keeps its original selection."""
+        a = self.store.get(aid, "agent")
+        base = self.agent_settings(a)
+        selected = agent_inference.configured(base, updates)
+        values = agent_inference.selection(selected)
+        self.check_local_selection(a, selected)
+        task = self.tasks.get(aid)
+        deferred = bool((task and not task.done()) or a.get("pending"))
+        self.update_agent(aid, inference_error=None,
+                          **({"inference_pending": values} if deferred else {
+            "inference": values, "inference_pending": None, "context_usage": None,
+            "compaction_retry_tokens": 0,
+        }))
+        self.store.event(a["project_id"], "agent.inference_requested" if deferred else "agent.inference_changed", {
+            "agent_id": aid, "actor": "human", "before": agent_inference.selection(base), "after": values,
+        })
+        return self.public_agent(self.store.get(aid, "agent", metadata_only=True))
+
+    def check_local_selection(self, a, selected):
+        if selected.provider == "local":
+            for other in self.store.agents(a["project_id"]):
+                if other["id"] == a["id"] or other["status"] == "closed":
+                    continue
+                configs = [self.agent_inference(other["id"]), other.get("inference_pending")]
+                for config in configs:
+                    if config and config["provider"] == "local" and (
+                        config["local_model"], config["local_base_url"].rstrip("/")
+                    ) != (selected.local_model, selected.local_base_url.rstrip("/")):
+                        raise ValueError("This project already uses another local model. Select Gemini for those "
+                                         "agents first and wait for that change; one local model can be mixed "
+                                         "with Gemini in each team.")
+
+    def cancel_agent_inference(self, aid):
+        return self.public_agent(self.update_agent(aid, inference_pending=None))
+
+    def freeze_inference_defaults(self):
+        """Migrate older agent records before a global default is changed."""
+        for a in self.store.agents(limit=10000):
+            if not a.get("inference"):
+                self.store.patch(a["id"], inference=agent_inference.selection(self.s))
 
     def workspace(self, pid):
         self.store.get(pid, "project")
@@ -97,6 +164,7 @@ class Runtime:
             raise ValueError("Use a short name without spaces so @mentions are unambiguous")
         if any(a["name"].casefold() == name.casefold() for a in agents):
             raise ValueError("This agent name already exists in the project")
+        selected = self.agent_settings(parent) if parent else self.s
         value = self.store.put(
             "agent",
             pid,
@@ -113,7 +181,9 @@ class Runtime:
                 "summary": "",
                 "next_action": "",
                 "baseline": None,
-                "inference_model": f"{self.s.provider}:{self.s.active_model}",
+                "inference_model": agent_inference.identity(selected),
+                "inference": agent_inference.selection(selected),
+                "inference_pending": None,
                 "room_cursor": self.store.latest_event(pid),
                 "observed_event_seq": self.store.latest_event(pid),
                 "waiting_for": None,
@@ -176,10 +246,22 @@ class Runtime:
         purpose=None,
         progress_ref=None,
         discussion_state=None,
+        attachments=None,
+        request_id=None,
     ):
         p = self.store.get(pid, "project")
-        if not text.strip():
+        attachments = list(attachments or [])
+        for ident in attachments:
+            self.assets.get(pid, ident)
+        if not text.strip() and not attachments:
             raise ValueError("Message is empty")
+        if sender == "human" and request_id:
+            previous = self.store.message_request(pid, request_id)
+            if previous:
+                if (previous["text"] != text or previous["channel"] != channel
+                        or previous.get("attachments", []) != attachments):
+                    raise ValueError("This message request ID was already used for a different message")
+                return previous
         channel = self.resolve_channel(pid, channel, sender)
         purpose = purpose or ('progress' if kind == 'update' and sender != 'human' else 'conversation')
         if purpose not in {'progress', 'conversation'}:
@@ -264,6 +346,8 @@ class Runtime:
                     "purpose": purpose,
                     "progress_ref": progress_ref,
                     "thread_id": (reply.get("thread_id") or reply["id"]) if reply_to and kind not in {"question", "answer"} else None,
+                    "attachments": attachments,
+                    "request_id": request_id if sender == "human" else None,
                 },
             )
             if dispatch and purpose != 'progress' and (delivery == "request" or channel.startswith('dm:')):
@@ -332,21 +416,28 @@ class Runtime:
             self.signal(a["project_id"], "agent", aid, status=a["status"])
         return a
 
-    def account(self, pid, usage):
+    def account(self, pid, usage, *, aid=None, settings=None):
+        settings = settings or (self.agent_settings(aid) if aid else self.s)
         p = self.store.get(pid)
         previous_cost = self.cost(p)
-        charge = 0.0 if self.s.provider == "local" else (
-            (usage.get("input", 0) * self.s.input_usd_per_million
-             + usage.get("output", 0) * self.s.output_usd_per_million) / 1e6
-            if self.s.input_usd_per_million and self.s.output_usd_per_million else None
+        charge = 0.0 if settings.provider == "local" else (
+            (usage.get("input", 0) * settings.input_usd_per_million
+             + usage.get("output", 0) * settings.output_usd_per_million) / 1e6
+            if settings.input_usd_per_million and settings.output_usd_per_million else None
         )
         total = {k: p["usage"].get(k, 0) + usage.get(k, 0) for k in ("input", "output")}
         providers = p.get("usage_by_provider", {"gemini": dict(p["usage"])})
-        previous = providers.get(self.s.provider, {})
-        providers[self.s.provider] = {
+        previous = providers.get(settings.provider, {})
+        providers[settings.provider] = {
             k: previous.get(k, 0) + usage.get(k, 0) for k in ("input", "output")
         }
-        self.store.patch(pid, usage=total, usage_by_provider=providers,
+        models = p.get("usage_by_model", {})
+        key = agent_inference.identity(settings)
+        previous = models.get(key, {})
+        models[key] = {k: previous.get(k, 0) + usage.get(k, 0) for k in ("input", "output")}
+        models[key]["estimated_cost_usd"] = (previous.get("estimated_cost_usd", 0) + charge
+            if previous.get("estimated_cost_usd", 0) is not None and charge is not None else None)
+        self.store.patch(pid, usage=total, usage_by_provider=providers, usage_by_model=models,
                          accrued_cost_usd=previous_cost + charge
                          if previous_cost is not None and charge is not None else None)
 
@@ -392,9 +483,9 @@ class Runtime:
             condition = "NOT IN ('closed','sleeping')" if key == "max_agents" else "IN ('starting','running')"
             with self.store.lock:
                 return self.store.db.execute(
-                    "SELECT count(*) FROM records WHERE project=? AND kind=? AND "
+                    "SELECT count(*) FROM records WHERE project=? AND kind IN (?,?) AND "
                     f"json_extract(data,'$.status') {condition}",
-                    (pid, kind),
+                    (pid, kind, "workbench_run" if key == "max_jobs" else kind),
                 ).fetchone()[0]
         raise ValueError("Unknown adjustable quota")
 
@@ -402,7 +493,7 @@ class Runtime:
         """A durable director question; no provider call is needed to request more budget."""
         used = self.quota_usage(pid, key)
         limit = self.limit(pid, key)
-        requests = [q for q in self.store.list("question", pid) if q.get("quota_key") == key]
+        requests = self.store.questions(pid, quota_key=key)
         latest = requests[-1] if requests else None
         requester = requester or self.store.get(pid)["director"]
         if latest and (
@@ -464,7 +555,7 @@ class Runtime:
                 self.request_quota(pid, key)
 
     def resolve_satisfied_quotas(self, pid):
-        for q in self.store.list("question", pid):
+        for q in self.store.questions(pid, status="open"):
             if q.get("kind") == "quota" and q["status"] == "open":
                 key = q["quota_key"]
                 if self.quota_usage(pid, key) < self.limit(pid, key):
@@ -568,7 +659,7 @@ class Runtime:
         messages, count = self.store.human_messages(a["project_id"], a["id"])
         return {
             "project_request_at_creation": self.store.get(a["project_id"]).get("objective", ""),
-            **self.reference_window(messages, count, max(6000, min(30000, self.s.active_context_chars // 3))),
+            **self.reference_window(messages, count, max(6000, min(30000, self.agent_settings(a).active_context_chars // 3))),
             "interpretation": (
                 "Original human messages, in chronological order, not a list of active tasks. "
                 "Later explicit changes or cancellations supersede earlier requests. "
@@ -586,7 +677,7 @@ class Runtime:
         )
 
         def excerpt(text):
-            limit = max(500, min(3000, self.s.active_context_chars // 32))
+            limit = max(500, min(3000, self.agent_settings(a).active_context_chars // 32))
             return text[:limit] + (
                 "\n[Excerpt: retrieve the full work interval from memory if needed.]"
                 if len(text) > limit
@@ -599,7 +690,7 @@ class Runtime:
             "recent_command_failures": self.store.recent_command_failures(a['project_id'], a['id']),
             "parent": {"id": parent["id"], "name": parent["name"]} if parent else None,
             "parent_instructions": self.reference_window(
-                messages, count, max(3000, min(12000, self.s.active_context_chars // 6))
+                messages, count, max(3000, min(12000, self.agent_settings(a).active_context_chars // 6))
             ),
             "last_work_interval": {
                 "summary": excerpt(a.get("summary", "")),
@@ -620,11 +711,12 @@ class Runtime:
 
     def context(self, a):
         pid = a["project_id"]
+        settings = self.agent_settings(a)
         root = self.workspace(pid)
         notes = {}
         # Bound the supplemental context separately from the working history.
         # Full documents remain available through files/memory, never silently authoritative.
-        allowance = max(300, min(6000, self.s.active_context_chars // 24))
+        allowance = max(300, min(6000, settings.active_context_chars // 24))
         for name in (*files.MEMORY, 'notes/procedures.md', *self.memory.paths(a["id"])):
             path = files.safe_path(root, name)
             if path.exists():
@@ -636,7 +728,7 @@ class Runtime:
             notes[name] = text[:allowance] + (
                 "\n[Excerpt: use files.read for the full note]" if len(text) > allowance else ""
             )
-        questions = self.store.list("question", pid)
+        questions = self.store.questions(pid)
         private_questions = {q["id"] for q in questions
                              if not can_read(q.get("channel", "room"), a['id'])}
 
@@ -690,8 +782,9 @@ class Runtime:
                        if self.s.selinux else {}),
                     "cpus": self.s.cpus, "memory_mb": self.s.memory_mb,
                     "job_output_limit_bytes": self.s.job_output_bytes,
-                    "inference": self.s.provider, "model": self.s.active_model,
-                    "web_search": self.s.provider != "local",
+                    "inference": settings.provider, "model": settings.active_model,
+                    "web_search": settings.provider != "local",
+                    "model_selection": "The human selects models. Children inherit your model at creation.",
                 },
                 "team": [
                     {
@@ -699,6 +792,7 @@ class Runtime:
                         "name": x["name"],
                         "status": x["status"],
                         "parent": x.get("parent"),
+                        "model": agent_inference.identity(self.agent_settings(x)),
                         "task": x["task"],
                         "summary": x.get("public_summary", "")[:500],
                         "summary_is_excerpt": len(x.get("public_summary", "")) > 500,
@@ -755,7 +849,7 @@ class Runtime:
                  and (event.get("message_kind") == "result" or a['id'] in event.get('targets', [])))
                 or event.get("reply_to") in wait.get("replies", [])
             )
-        return resource in wait.get({"agent": "agents", "job": "jobs", "question": "questions"}.get(kind, ""), []) or (
+        return resource in wait.get({"agent": "agents", "job": "jobs", "question": "questions", "approval": "approvals"}.get(kind, ""), []) or (
             kind == "agent" and resource in wait.get("reply_agents", [])
             and event.get("status") in {"failed", "closed", "paused", "sleeping"}
         )
@@ -842,9 +936,17 @@ class Runtime:
             self.wake_wait(a, found)
             return
         for jid in wait.get("jobs", []):
-            j = self.store.get(jid, "job")
+            try:
+                j = self.store.get(jid, "job")
+            except KeyError:
+                j = self.store.get(jid, "workbench_run")
             if j["status"] not in {"starting", "running"}:
                 self.wake_wait(a, {"type": "job", "resource": jid, "status": j["status"]})
+                return
+        for approval_id in wait.get("approvals", []):
+            approval = self.store.get(approval_id, "workbench_approval")
+            if approval["status"] != "pending":
+                self.wake_wait(a, {"type": "approval", "resource": approval_id, "status": approval["status"]})
                 return
         for qid in wait.get("questions", []):
             q = self.store.get(qid, "question")
@@ -870,6 +972,24 @@ class Runtime:
                 await self.inference_gate.wait()
             finally:
                 self.inference_waiters.discard(aid)
+        a = self.store.get(aid, "agent")
+        if a.get("inference_pending") and not a.get("pending"):
+            selected = a["inference_pending"]
+            try:
+                self.check_local_selection(a, agent_inference.configured(self.s, selected))
+            except ValueError as exc:
+                # A child may have inherited the old model while the parent was
+                # finishing a tool round. Keep work running on its previous model.
+                self.update_agent(aid, inference_pending=None, inference_error=str(exc))
+                self.store.event(a["project_id"], "agent.inference_failed", {
+                    "agent_id": aid, "reason": str(exc), "requested": selected,
+                })
+                return
+            self.update_agent(aid, inference=selected, inference_pending=None,
+                              context_usage=None, compaction_retry_tokens=0)
+            self.store.event(a["project_id"], "agent.inference_changed", {
+                "agent_id": aid, "actor": "human", "before": a.get("inference"), "after": selected,
+            })
 
     def intake(self, aid):
         with self.store.transaction():
@@ -913,6 +1033,8 @@ class Runtime:
                         + json.dumps([message_context.for_model(m) for m in incoming], ensure_ascii=False)
                     )
                 ]
+                additions += history_parts(self, incoming, self.agent_settings(a))
+                self.store.patch(aid, active_message_ids=[m["id"] for m in incoming])
                 # A colleague's request must not redirect an answer to the human.
                 # Peer replies have an explicit source (chat reply_to); only human
                 # messages select the default human conversation.
@@ -943,10 +1065,26 @@ class Runtime:
     @asynccontextmanager
     async def model_activity(self, aid, phase, label):
         """Expose provider waits, including retries; always clear them on cancellation."""
-        self.update_agent(aid, activity=label, model_request={"phase": phase, "started": time.time()})
+        settings = self.agent_settings(aid)
+        local = settings.provider == "local"
+        acquired = False
         try:
+            if local:
+                self.update_agent(aid, activity="Waiting for local inference capacity",
+                                  model_request={"phase": "queued", "started": time.time(),
+                                                 "provider": "local", "model": settings.active_model})
+                await self.local_inference_lock.acquire()
+                acquired = True
+                self.local_busy = {"agent_id": aid, "model": settings.active_model}
+                if self.local_server and settings.local_base_url.rstrip("/") == self.local_server.base_url:
+                    await self.local_server.ensure()
+            self.update_agent(aid, activity=label, model_request={"phase": phase, "started": time.time(),
+                              "provider": settings.provider, "model": settings.active_model})
             yield
         finally:
+            if acquired:
+                self.local_busy = None
+                self.local_inference_lock.release()
             # A stop may already have changed status/activity. Preserve that decision.
             self.update_agent(aid, model_request=None)
 
@@ -980,9 +1118,73 @@ class Runtime:
             })
         return self.store.get(aid)
 
+    async def summarize_preserved(self, a, history):
+        """Bound every summary request by the destination model's capacity.
+
+        A model switch can shrink the window dramatically. Summarizing the whole
+        old history with the new model first defeats the purpose of compaction.
+        Intermediate summaries are never installed as the working history.
+        """
+        aid, settings = a["id"], self.agent_settings(a)
+        model = self.model_for(aid)
+        window = settings.local_context_tokens if settings.provider == "local" else settings.context_window_tokens
+        if settings.provider == "local":
+            async with self.model_activity(aid, "context", "Checking destination model capacity"):
+                try:
+                    window = await model.effective_window()
+                except Exception:
+                    # Compatible custom servers may not have /props. The owned
+                    # router's actual configured window is known even before load.
+                    if self.local_server and settings.local_base_url.rstrip('/') == self.local_server.base_url:
+                        window = min(window, 32768)
+        output = min(2500, a.get("summary_output_limit") or 2500,
+                     settings.local_output_tokens if settings.provider == "local" else settings.model_output_tokens)
+        human, mission = self.human_reference(a), self.mission_reference(a)
+        reference_bytes = len(json.dumps({"human": human, "mission": mission}).encode())
+        # One byte per token is deliberately conservative. Leave room for both
+        # summary instructions and JSON escaping of quoted transcript fragments.
+        budget = (window - output - reference_bytes - 4096) // 2
+        if budget < 1024:
+            raise ContextCapacityError("The selected model cannot hold the mission references and a summary. "
+                                       "Select a larger context; the original history is preserved.")
+        current = history
+        previous_size = None
+        for reduction in range(8):
+            parts = list(agent_inference.summary_chunks(current, budget))
+            summaries = []
+            for index, part in enumerate(parts):
+                if reason := self.budget_reason(a["project_id"]):
+                    raise RuntimeError(reason)
+                try:
+                    async with self.model_activity(aid, "compaction",
+                            f"Preparing {settings.active_model} context · part {index + 1}/{len(parts)}"):
+                        summary, usage = await model.summarize(part, human, mission, output_limit=output)
+                except ModelResponseError as exc:
+                    exc.diagnostic.update(stage="summary", provider=settings.provider, model=settings.active_model)
+                    self.account(a["project_id"], exc.diagnostic["usage"], settings=settings)
+                    self.store.event(a["project_id"], "model.response", {"agent_id": aid, **exc.diagnostic})
+                    raise
+                self.account(a["project_id"], usage, settings=settings)
+                self.store.event(a["project_id"], "model.response", {
+                    "agent_id": aid, "stage": "summary", "provider": settings.provider,
+                    "model": settings.active_model, "usage": usage, "accepted": True,
+                    "summary_part": index + 1, "summary_parts": len(parts), "reduction": reduction,
+                })
+                summaries.append(content(summary))
+            if len(summaries) == 1:
+                return summaries[0]["parts"][0]["text"]
+            size = len(json.dumps(summaries).encode())
+            if previous_size is not None and size >= previous_size:
+                raise ContextCapacityError("Summaries did not reduce the preserved history enough for this model. "
+                                           "Choose a larger context; original evidence is intact.")
+            previous_size, current = size, summaries
+        raise ContextCapacityError("The selected context is too small for a reliable handoff. "
+                                   "Original history is intact; choose a larger context.")
+
     async def compact(self, aid):
         a = self.normalize_message_history(aid)
-        identity = f"{self.s.provider}:{self.s.active_model}"
+        settings, model = self.agent_settings(a), self.model_for(aid)
+        identity = agent_inference.identity(settings)
         previous = a.get("inference_model", identity)
         # A new agent may receive its first human message after a model switch.
         # Plain input has no provider-specific state: preserve it verbatim instead
@@ -991,23 +1193,14 @@ class Runtime:
         if previous != identity and has_model_work:
             # Tool signatures are provider/model-specific. Archive the original and
             # hand off facts in text rather than replaying foreign signed tool turns.
-            try:
-                async with self.model_activity(aid, "compaction", "Preparing model handoff"):
-                    summary, usage = await self.model.summarize(
-                        a["history"], self.human_reference(a), self.mission_reference(a)
-                    )
-            except ModelResponseError as exc:
-                exc.diagnostic["stage"] = "summary"
-                self.account(a["project_id"], exc.diagnostic["usage"])
-                self.store.event(a["project_id"], "model.response", {"agent_id": aid, **exc.diagnostic})
-                raise
-            self.account(a["project_id"], usage)
-            self.save_compaction(a, summary, [])
+            prefix, unseen = agent_inference.handoff_parts(a["history"])
+            summary = await self.summarize_preserved(a, prefix)
+            self.save_compaction(a, summary, unseen)
             a = self.store.get(aid)
         self.store.patch(aid, inference_model=identity)
         context = self.context(a)
         async with self.model_activity(aid, "context", "Checking working context"):
-            usage = await self.model.context_usage(a['history'], context)
+            usage = await model.context_usage(a['history'], context)
         self.store.patch(aid, context_usage={**usage.public(), 'measured_at': time.time()})
         if usage.input_limit < 2048:
             raise ContextCapacityError('The context window leaves too little room after reserving model output. '
@@ -1028,30 +1221,10 @@ class Runtime:
                              'increase the context token limit or choose a larger-context model. '
                              'The latest evidence was not discarded.')
         self.update_agent(aid, activity="Summarizing older work; keeping latest evidence")
-        try:
-            async with self.model_activity(aid, "compaction", f"Compacting context with {self.s.active_model}"):
-                summary, summary_usage = await self.model.summarize(
-                    prefix,
-                    self.human_reference(a),
-                    self.mission_reference(a),
-                    output_limit=a.get("summary_output_limit"),
-                )
-        except ModelResponseError as exc:
-            exc.diagnostic["stage"] = "summary"
-            self.account(a["project_id"], exc.diagnostic["usage"])
-            self.store.event(
-                a["project_id"],
-                "model.response",
-                {
-                    "agent_id": aid,
-                    "stage": "summary",
-                    **exc.diagnostic,
-                },
-            )
-            raise
-        self.account(a["project_id"], summary_usage)
+        summary = await self.summarize_preserved(a, prefix)
         candidate = [self.handoff(a, summary), *recent]
-        after = await self.model.context_usage(candidate, context)
+        async with self.model_activity(aid, "context", "Checking compacted context"):
+            after = await model.context_usage(candidate, context)
         if not after.fits or after.input_tokens >= usage.input_tokens:
             # A poor summary must never replace good evidence or trigger a retry loop.
             self.store.event(a['project_id'], 'context.compaction_skipped', {
@@ -1141,14 +1314,19 @@ class Runtime:
                 if self.has_conversation(aid):
                     continue  # Include addressed input that arrived during context preparation.
                 a = self.store.get(aid)
+                settings, model = self.agent_settings(a), self.model_for(aid)
                 if not a["history"]:
                     return
                 self.update_agent(aid, activity="Preparing the next action")
+                turn_id = uid()
+                self.store.patch(aid, turn_id=turn_id)
 
                 async def record_response(diagnostic):
                     # Empty generations may be billed too; account and journal every attempt.
-                    self.account(pid, diagnostic["usage"])
-                    self.store.event(pid, "model.response", {"agent_id": aid, **diagnostic})
+                    self.account(pid, diagnostic["usage"], settings=settings)
+                    self.store.event(pid, "model.response", {"agent_id": aid, **diagnostic,
+                                     "provider": settings.provider, "model": settings.active_model,
+                                     "turn_id": turn_id, "source_message_ids": a.get("active_message_ids", [])})
                     if diagnostic["will_retry"]:
                         detail = (
                             "empty response"
@@ -1161,14 +1339,14 @@ class Runtime:
                         )
                         self.update_agent(
                             aid,
-                            activity=f"{self.s.active_model}: {detail}, retry {diagnostic['attempt'] + 1}"
-                            f"/{self.s.model_response_attempts}",
+                            activity=f"{settings.active_model}: {detail}, retry {diagnostic['attempt'] + 1}"
+                            f"/{settings.model_response_attempts}",
                         )
                         if reason := self.budget_reason(pid):
                             raise RuntimeError(reason)
 
-                async with self.model_activity(aid, "generation", f"Waiting for {self.s.active_model}"):
-                    response, _usage = await self.model.generate(
+                async with self.model_activity(aid, "generation", f"Waiting for {settings.active_model}"):
+                    response, _usage = await model.generate(
                         a["history"],
                         prepared_context,
                         on_response=record_response,
@@ -1180,7 +1358,9 @@ class Runtime:
                 texts = []
                 for part in response.get("parts", []):
                     if part.get("function_call"):
-                        calls.append({"key": uid(), **part["function_call"]})
+                        calls.append({"key": uid(), **part["function_call"], "turn_id": turn_id,
+                                      "source_message_ids": a.get("active_message_ids", []),
+                                      "channel": a.get("reply_channel", "room")})
                     elif part.get("text") and not part.get("thought"):
                         texts.append(part["text"])
                 self.store.patch(
@@ -1206,9 +1386,8 @@ class Runtime:
             raise
         except ContextCapacityError as exc:
             self.store.event(pid, 'context.blocked', {'agent_id': aid, 'reason': str(exc)})
-            question = next((q for q in self.store.list('question', pid)
-                             if q['agent_id'] == aid and q['status'] == 'open'
-                             and q.get('kind') == 'context'), None)
+            question = next((q for q in self.store.questions(pid, status='open', agent_id=aid)
+                             if q.get('kind') == 'context'), None)
             if question is None:
                 result = await self.tool(aid, 'ask_human', {
                     'question': str(exc) + ' Work and original evidence are preserved. '
@@ -1268,7 +1447,7 @@ class Runtime:
             # Persist the larger ceiling across recovery/restart; never install a truncated handoff.
             summary_limit = min(65536, exc.diagnostic["max_output_tokens"] * 2)
         activity = (
-            f"{self.s.active_model}: automatic recovery in {delay}s; work preserved"
+            f"{self.agent_settings(aid).active_model}: automatic recovery in {delay}s; work preserved"
             if retryable
             else "The model blocked the response; review the request"
         )
@@ -1407,7 +1586,10 @@ class Runtime:
                 self.store.put(
                     "call",
                     a["project_id"],
-                    {"agent_id": aid, "name": name, "args": args, "status": "running"},
+                    {"agent_id": aid, "name": name, "args": args, "status": "running",
+                     "turn_id": call.get("turn_id"),
+                     "source_message_ids": call.get("source_message_ids", a.get("active_message_ids", [])),
+                     "channel": call.get("channel", a.get("reply_channel", "room"))},
                     key,
                 )
                 publications = []
@@ -1518,7 +1700,8 @@ class Runtime:
             stop = stop or bool(result.get("yield"))
         current = self.store.get(aid)
         self.store.patch(
-            aid, history=current["history"] + [{"role": "user", "parts": responses}], pending=[]
+            aid, history=current["history"] + [{"role": "user", "parts": responses}]
+                         + current.get("pending_media", []), pending=[], pending_media=[]
         )
         return stop
 
@@ -1549,6 +1732,8 @@ class Runtime:
     async def tool(self, aid, name, args, key):
         a = self.store.get(aid, metadata_only=True)
         pid, root = a["project_id"], self.workspace(a["project_id"])
+        if name in workbench_tools.NAMES:
+            return await workbench_tools.execute(self, aid, name, args, key)
         if name == 'resources':
             op = args.get('operation', 'inspect')
             if op == 'inspect':
@@ -1604,7 +1789,7 @@ class Runtime:
             if path.stat().st_size > 5_000_000:
                 raise ValueError("Large file: use a bounded terminal command to inspect it")
             try:
-                text = path.read_text()
+                text = await asyncio.to_thread(files.read_text, root, args['path'], 5_000_000)
             except UnicodeDecodeError as exc:
                 raise ValueError("This is a binary document, not UTF-8 text. For PDFs use command "
                                  "pdftotext INPUT.pdf OUTPUT.txt, then files.read on OUTPUT.txt. "
@@ -1629,7 +1814,7 @@ class Runtime:
             before = files.fingerprint(target) if existed else None
             source_path = target.relative_to(root).as_posix()
             receipt = a.get('source_reads', {}).get(source_path) or a.get('source_reads', {}).get(args['path'])
-            current = target.read_text() if existed else ''
+            current = await asyncio.to_thread(files.read_text, root, args["path"], 8_000_000) if existed else ''
             revision = files.page(current, 0, 1)['revision']
             fully_known = bool(receipt and receipt['revision'] == revision
                                and receipt['covered_chars'] >= len(current))
@@ -1659,7 +1844,7 @@ class Runtime:
             if name == 'write_file' or fully_known or not existed:
                 # Text just authored is already known; no read-back model round is needed.
                 self.remember_file(aid, source_path, new_revision, len(text), len(text), origin='authored')
-            self.store.event(pid, "file.changed", {"agent_id": aid, **files.change_details(root, args["path"], existed, before)})
+            self.store.event(pid, "file.changed", {"agent_id": aid, "source_call": key, **files.change_details(root, args["path"], existed, before)})
             return {"path": args["path"], "bytes": len(text.encode()),
                     "revision": new_revision,
                     **({'edits_applied': len(edits)} if name == 'edit_file' else {})}
@@ -1698,7 +1883,8 @@ class Runtime:
                 execution_command = 'flock -x /project/.thelab/install.lock /bin/bash --noprofile --norc -c ' + shlex.quote(execution_command)
             with self.store.transaction():
                 self.store.put("job", pid, {
-                    "agent_id": aid,
+                    "agent_id": aid, "source_call": key,
+                    "source_message_ids": a.get("active_message_ids", []),
                     "command": args["command"],
                     "cwd": cwd,
                     "status": "starting",
@@ -1734,7 +1920,10 @@ class Runtime:
                          if self.has_conversation(aid) else "Use job wait to inspect output and exit status"),
             }
         if name == "job":
-            job = self.store.get(args["id"], "job")
+            try:
+                job = self.store.get(args["id"], "job")
+            except KeyError:
+                return await workbench_tools.inspect_run(self, aid, args)
             if job["project_id"] != pid:
                 raise ValueError("Job belongs to another project")
             op = args["operation"]
@@ -1765,6 +1954,7 @@ class Runtime:
             }
         if name == "spawn_agent":
             child = self.agent(pid, args["name"], args["task"], aid)
+            self.store.patch(child["id"], source_call=key)
             self.message(
                 pid, aid, f"@{child['name']} {args['task']}", targets=[child["id"]], kind="assignment"
             )
@@ -1827,18 +2017,23 @@ class Runtime:
             if args.get("cancel"):
                 self.update_agent(aid, waiting_for=None, activity="Continuing: " + args["reason"])
                 return {"cancelled": True, "yield": False}
-            wait = {k: list(dict.fromkeys(args.get(k, []))) for k in ("agents", "jobs", "replies", "questions")}
+            wait = {k: list(dict.fromkeys(args.get(k, []))) for k in ("agents", "jobs", "replies", "questions", "approvals")}
             wait["agents"] = [self.resolve(pid, x, allow_closed=True) for x in wait["agents"]]
             if aid in wait["agents"] or not any(wait.values()):
-                raise ValueError("Wait for another agent, a job, a reply or a human question")
-            for field, kind in (("jobs", "job"), ("replies", "message"), ("questions", "question")):
+                raise ValueError("Wait for another agent, a job, a reply, a human question or a host approval")
+            for field, kind in (("jobs", "job"), ("replies", "message"), ("questions", "question"), ("approvals", "workbench_approval")):
                 for identifier in wait[field]:
-                    item = self.store.get(identifier, kind)
+                    try:
+                        item = self.store.get(identifier, kind)
+                    except KeyError:
+                        if field != "jobs":
+                            raise
+                        item = self.store.get(identifier, "workbench_run")
                     if item["project_id"] != pid:
                         raise ValueError("Wait source belongs to another project")
                     if field == "replies" and not can_read(item['channel'], aid):
                         raise ValueError("Cannot subscribe to another agent's direct conversation")
-                    if field == "questions" and item["agent_id"] != aid:
+                    if field in {"questions", "approvals"} and item["agent_id"] != aid:
                         raise ValueError("Wait for your own human question, or for the colleague who asked theirs")
             reply_agents = []
             for mid in wait['replies']:
@@ -1882,8 +2077,8 @@ class Runtime:
                     **(receipt or {})}
         if name == "search_web":
             async with self.model_activity(aid, "search", "Searching the web with Gemini"):
-                result, usage = await self.model.search(args["query"])
-            self.account(pid, usage)
+                result, usage = await self.model_for(aid).search(args["query"])
+            self.account(pid, usage, aid=aid)
             return result
         if name == "yield_work":
             evidence = []
@@ -2161,8 +2356,7 @@ class Runtime:
                 raise ValueError('Resume the paused project before retrying context')
             if reason := self.budget_reason(a['project_id']):
                 raise ValueError(reason)
-            questions = [q for q in self.store.list('question', a['project_id'])
-                         if q['agent_id'] == aid and q['status'] == 'open']
+            questions = self.store.questions(a['project_id'], status='open', agent_id=aid)
             if a['status'] != 'waiting_human' or not any(q.get('kind') == 'context' for q in questions):
                 raise ValueError('This agent is not waiting for context capacity')
             if any(q.get('kind') != 'context' and q.get('blocking') for q in questions):
@@ -2186,8 +2380,8 @@ class Runtime:
             if reason := self.budget_reason(a["project_id"]):
                 raise ValueError(reason)
             if any(
-                q["agent_id"] == aid and q["status"] == "open" and q["blocking"]
-                for q in self.store.list("question", a["project_id"])
+                q["blocking"]
+                for q in self.store.questions(a["project_id"], status="open", agent_id=aid)
             ):
                 self.update_agent(
                     aid, status="waiting_human", activity="Waiting for your answer", error=None
@@ -2236,7 +2430,7 @@ class Runtime:
                 task.cancel()
                 tasks.append(task)
         if action == "close":
-            for q in self.store.list("question", pid):
+            for q in self.store.questions(pid, status="open"):
                 if q["agent_id"] in affected and q["status"] == "open":
                     self.store.patch(q["id"], status="cancelled")
         await asyncio.gather(*tasks, return_exceptions=True)
@@ -2262,6 +2456,18 @@ class Runtime:
                     elif state["status"] == "missing" and j["status"] == "starting":
                         self.store.patch(j["id"], status="stopped", error="Stopped before launch")
                         self.store.event(pid, "job.updated", self.store.get(j["id"]))
+
+        for run in self.workbench.records("workbench_run", pid, active=True):
+            if run.get("actor") in affected:
+                try:
+                    await self.workbench.action(pid, run["id"], "stop", actor="system")
+                    await self.workbench.sync(run)
+                except (OSError, ValueError):
+                    self.store.event(pid, "workbench.stop_unconfirmed", {"run_id": run["id"]})
+        if action == "close":
+            for approval in self.workbench.records("workbench_approval", pid):
+                if approval.get("agent_id") in affected and approval["status"] == "pending":
+                    self.store.patch(approval["id"], status="cancelled")
 
     async def project_action(self, pid, action):
         if action == "resume":
@@ -2303,6 +2509,7 @@ class Runtime:
         return True
 
     async def start(self):
+        self.freeze_inference_defaults()
         for p in self.store.list("project", limit=10000):
             await asyncio.to_thread(self.memory.ensure, p["id"], self.store.agents(p["id"], 10000))
         # Restore the persisted loop and inbox. Never replay an uncertain shell command.
@@ -2338,40 +2545,64 @@ class Runtime:
         self.monitor_task = asyncio.create_task(self.monitor())
 
     async def monitor(self):
+        import logging
+
+        log = logging.getLogger(__name__)
         tick = 0
         while not self.closing:
             try:
-                for p in self.store.list("project"):
-                    self.retry_model_responses(p["id"])
-                    for job in self.store.active_jobs(p["id"]):
-                        if job["status"] in {"running", "starting"}:
-                            await self.sync_job(job)
-                    self.resolve_satisfied_quotas(p["id"])
-                    if tick % 30 == 0:
-                        await self.sandbox.upgrade_idle(p["id"])
-                    if tick % 10 == 0:
-
-                        def size(pid=p["id"]):
-                            total = 0
-                            for root in (self.workspace(pid), self.sandbox.control(pid)):
-                                for path in root.rglob("*"):
-                                    try:
-                                        if path.is_file() and not path.is_symlink():
-                                            total += path.stat().st_size
-                                    except FileNotFoundError:
-                                        pass
-                            return total
-
-                        self.store.patch(p["id"], disk_used=await asyncio.to_thread(size))
-                        await self.pause_for_budget(p["id"])
+                projects = self.store.list("project", limit=10000)
+                self.monitor_errors.pop("projects", None)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                import logging
-
-                logging.getLogger(__name__).exception("Monitoring failed: %s", exc)
+                projects = []
+                self.monitor_errors["projects"] = str(exc)
+                log.exception("Cannot list projects for monitoring")
+            for p in projects:
+                pid = p["id"]
+                try:
+                    self.retry_model_responses(pid)
+                    await self.workbench.tick(pid)
+                    for job in self.store.active_jobs(pid):
+                        try:
+                            if job["status"] in {"running", "starting"}:
+                                await self.sync_job(job)
+                            self.monitor_errors.pop(job["id"], None)
+                        except asyncio.CancelledError:
+                            raise
+                        except Exception as exc:
+                            # A damaged job receipt must not freeze its peers or
+                            # every subsequent project in the controller.
+                            if self.monitor_errors.get(job["id"]) != str(exc):
+                                log.exception("Cannot monitor job %s in project %s", job["id"], pid)
+                            self.monitor_errors[job["id"]] = str(exc)
+                    self.resolve_satisfied_quotas(pid)
+                    if tick % 30 == 0:
+                        await self.sandbox.upgrade_idle(pid)
+                    if tick % 10 == 0:
+                        self.store.patch(pid, disk_used=await asyncio.to_thread(self.project_disk_usage, pid))
+                        await self.pause_for_budget(pid)
+                    self.monitor_errors.pop(pid, None)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    if self.monitor_errors.get(pid) != str(exc):
+                        log.exception("Cannot monitor project %s", pid)
+                    self.monitor_errors[pid] = str(exc)
             tick += 1
             await asyncio.sleep(1)
+
+    def project_disk_usage(self, pid):
+        total = 0
+        for root in (self.workspace(pid), self.sandbox.control(pid), self.root / "assets" / pid, self.root / "host-runtime" / pid):
+            for path in root.rglob("*"):
+                try:
+                    if path.is_file() and not path.is_symlink():
+                        total += path.stat().st_size
+                except FileNotFoundError:
+                    pass
+        return total
 
     async def close(self):
         self.closing = True
@@ -2381,5 +2612,7 @@ class Runtime:
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
-        await self.model.close()
+        await asyncio.gather(*(provider.close() for provider in
+                               {self.model, *self.providers.values()}), return_exceptions=True)
+        await self.workbench.close()
         self.store.close()

@@ -14,11 +14,14 @@ from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import discussions, files
+from .assets import capability, install_assets
 from .config import Settings
+from .history import install_history
 from .inference_catalog import LocalServer
 from .local_model import LocalModel
 from .model import Gemini, thinking_config
 from .runtime import Runtime
+from .workbench_api import install_workbench
 
 
 class ProjectCreate(BaseModel):
@@ -27,7 +30,9 @@ class ProjectCreate(BaseModel):
 
 
 class MessageCreate(BaseModel):
-    text: str = Field(min_length=1, max_length=30000)
+    text: str = Field(default="", max_length=30000)
+    attachments: list[str] = Field(default_factory=list, max_length=12)
+    request_id: str | None = Field(default=None, max_length=80)
     targets: list[str] = []
     channel: str = "room"
     kind: str = "message"
@@ -96,9 +101,10 @@ def create_app(settings=None):
         config_path = settings.data_dir / "inference.json"
         if config_path.exists():
             saved = InferenceSettings.model_validate_json(config_path.read_text())
-            settings = Settings.model_validate({**settings.model_dump(), **saved.model_dump()})
+            settings = settings.reconfigured(saved.model_dump())
     runtime = Runtime(settings)
     local_server = LocalServer(runtime.root, settings.local_server_port)
+    runtime.local_server = local_server
 
     @asynccontextmanager
     async def lifespan(app):
@@ -111,11 +117,15 @@ def create_app(settings=None):
                 logging.getLogger(__name__).warning("Local inference startup failed: %s", exc)
         await runtime.start()
         yield
+        await runtime.workbench.close()
         await runtime.close()
         await local_server.close()
 
     app = FastAPI(title="THE LAB", lifespan=lifespan)
     app.state.runtime = runtime
+    install_workbench(app, runtime)
+    install_assets(app, runtime)
+    install_history(app, runtime)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
 
     @app.middleware("http")
@@ -126,9 +136,10 @@ def create_app(settings=None):
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "same-origin"
-        response.headers["Content-Security-Policy"] = (
-            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'"
-        )
+        response.headers.setdefault("Content-Security-Policy", (
+            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
+            "media-src 'self' blob:; frame-src 'self' http://127.0.0.1:*; connect-src 'self'; frame-ancestors 'none'"
+        ))
         return response
 
     @app.exception_handler(KeyError)
@@ -143,8 +154,9 @@ def create_app(settings=None):
     async def health():
         settings = runtime.s
         return {
-            "status": "ok",
-            "harness_version": "2026-11-03-local-inference",
+            "status": "degraded" if runtime.monitor_errors else "ok",
+            "harness_version": "2026-11-06-collaborative-workbench",
+            "monitor_errors": runtime.monitor_errors,
             "token_context": True,
             "collaboration_events": True,
             "provider": settings.provider,
@@ -174,23 +186,32 @@ def create_app(settings=None):
 
     @app.post("/api/inference/local/stop")
     async def stop_local():
-        if runtime.s.provider == "local" and any(not t.done() for t in runtime.tasks.values()):
-            raise HTTPException(409, "Pause working agents before stopping local inference")
-        await local_server.close()
+        if runtime.local_inference_lock.locked():
+            raise HTTPException(409, "A local model request is active; wait for it before stopping inference")
+        async with runtime.local_inference_lock:
+            await local_server.close()
         return await local_server.status()
+
+    async def local_probe(candidate, provider):
+        async with runtime.local_inference_lock:
+            runtime.local_busy = {'agent_id': 'human', 'model': candidate.local_model}
+            try:
+                if (candidate.local_base_url.rstrip('/') == local_server.base_url
+                        and candidate.local_model in local_server.installed()):
+                    await local_server.ensure()
+                return await provider.request([{'role': 'user', 'content': 'Reply only OK.'}], limit=128)
+            finally:
+                runtime.local_busy = None
 
     @app.post("/api/inference/check")
     async def check_inference(body: InferenceSettings):
         if not runtime.inference_gate.is_set() or any(not t.done() for t in runtime.tasks.values()):
             raise HTTPException(409, "Pause working agents before testing another model")
-        candidate = Settings.model_validate({**runtime.s.model_dump(), **body.model_dump()})
+        candidate = runtime.s.reconfigured(body.model_dump())
         provider = LocalModel(candidate) if candidate.provider == "local" else Gemini(candidate)
         try:
             if candidate.provider == "local":
-                if (candidate.local_base_url.rstrip("/") == local_server.base_url
-                        and candidate.local_model in local_server.installed()):
-                    await local_server.ensure()
-                result = await provider.request([{"role": "user", "content": "Reply only OK."}], limit=128)
+                result = await local_probe(candidate, provider)
                 answer = result.get("choices", [{}])[0].get("message", {}).get("content")
                 usage = result.get("usage", {})
             else:
@@ -216,7 +237,7 @@ def create_app(settings=None):
         return await apply_inference(body)
 
     async def apply_inference(body):
-        updated = Settings.model_validate({**runtime.s.model_dump(), **body.model_dump()})
+        updated = runtime.s.reconfigured(body.model_dump())
         if updated.provider == "gemini":
             thinking_config(updated)  # Validate before altering settings or starting a provider.
         managed = (updated.provider == "local" and updated.local_base_url.rstrip("/") == local_server.base_url
@@ -233,7 +254,7 @@ def create_app(settings=None):
                 local_server.log_offset = (local_server.root / 'server.log').stat().st_size
                 # The router being ready does not mean the weights can load.
                 # Keep the previous provider/config until an actual generation succeeds.
-                result = await provider.request([{"role": "user", "content": "Reply only OK."}], limit=128)
+                result = await local_probe(updated, provider)
                 answer = result.get('choices', [{}])[0].get('message', {}).get('content')
                 if not isinstance(answer, str) or not answer.strip():
                     raise ValueError('Local model returned no usable text during the switch check.')
@@ -245,6 +266,7 @@ def create_app(settings=None):
                 if isinstance(exc, (httpx.HTTPError, ValueError)):
                     raise local_server.failure(f'Local model check failed: {exc}') from exc
                 raise
+        runtime.freeze_inference_defaults()
         # No credentials are saved here. Preserve model identity for a safe text handoff.
         for agent in runtime.store.agents(limit=10000):
             if not agent.get("inference_model"):
@@ -273,7 +295,7 @@ def create_app(settings=None):
             raise ValueError("Choose a listed model and a supported thinking level")
         if runtime.inference_switch_task and not runtime.inference_switch_task.done():
             raise HTTPException(409, "A model switch is already pending")
-        draft = InferenceSettings.model_validate({**runtime.s.model_dump(), **preset["settings"]})
+        draft = InferenceSettings.model_validate({**runtime.s.model_dump(by_alias=True), **preset["settings"]})
         if draft.provider == "local":
             if body.preset not in local_server.installed():
                 raise ValueError("This local model is not installed")
@@ -349,7 +371,7 @@ def create_app(settings=None):
             "command_failures": {a['id']: runtime.store.recent_command_failures(pid, a['id'], limit=3)
                                  for a in runtime.store.agents(pid)},
             "conversations": runtime.conversations(pid),
-            "questions": runtime.store.list("question", pid),
+            "questions": runtime.store.questions(pid, status="open"),
             "jobs": list({j['id']: j for j in [*runtime.store.list("job", pid, 100),
                                                *runtime.store.active_jobs(pid)]}.values()),
         }
@@ -444,7 +466,26 @@ def create_app(settings=None):
     async def message(pid: str, body: MessageCreate):
         if body.kind not in {"message", "idea", "decision"}:
             raise ValueError("Invalid message kind")
-        return runtime.message(pid, "human", **body.model_dump())
+        previous = runtime.store.message_request(pid, body.request_id)
+        if previous:
+            if (previous['text'] != body.text or previous.get('attachments', []) != body.attachments
+                    or previous['channel'] != runtime.resolve_channel(pid, body.channel)):
+                raise HTTPException(409, 'This send ID already belongs to another message')
+            return previous
+        assets = [runtime.assets.get(pid, ident) for ident in dict.fromkeys(body.attachments)]
+        if not body.text.strip() and not assets:
+            raise ValueError('Write a message or attach a file')
+        message = runtime.message(pid, "human", **body.model_dump())
+        warnings = []
+        for aid in message.get('targets', []):
+            for asset in assets:
+                cap = capability(asset, runtime.agent_settings(aid))
+                if not cap['supported']:
+                    warnings.append({'agent_id': aid, 'asset_id': asset['id'], **cap})
+        if warnings:
+            message = runtime.store.patch(message['id'], attachment_warnings=warnings)
+            runtime.store.event(pid, 'message.updated', {'id': message['id']})
+        return message
 
     @app.post("/api/projects/{pid}/agents", status_code=201)
     async def spawn(pid: str, body: AgentCreate):
@@ -452,6 +493,33 @@ def create_app(settings=None):
         a = runtime.agent(pid, body.name, body.task, p["director"])
         runtime.message(pid, "human", body.task, targets=[a["id"]], kind="assignment")
         return runtime.public_agent(a)
+
+    @app.get('/api/agents/{aid}/inference')
+    async def agent_inference(aid: str):
+        agent = runtime.store.get(aid, 'agent', metadata_only=True)
+        return {**runtime.agent_inference(aid), 'pending': agent.get('inference_pending')}
+
+    @app.put('/api/agents/{aid}/inference')
+    async def agent_configure(aid: str, body: dict):
+        return runtime.set_agent_inference(aid, body)
+
+    @app.post('/api/agents/{aid}/inference/select', status_code=202)
+    async def agent_select(aid: str, body: ModelSelection):
+        preset = next((p for p in local_server.catalog() if p['id'] == body.preset), None)
+        if preset is None or body.thinking not in preset['thinking']:
+            raise ValueError('Choose a listed model and supported thinking level')
+        updates = dict(preset['settings'])
+        if updates['provider'] == 'local':
+            if body.preset not in local_server.installed():
+                raise ValueError('This local model is not installed')
+            updates['local_thinking'] = body.thinking == 'on'
+        else:
+            updates['thinking_level'] = body.thinking
+        return runtime.set_agent_inference(aid, updates)
+
+    @app.delete('/api/agents/{aid}/inference/select')
+    async def cancel_agent_select(aid: str):
+        return runtime.cancel_agent_inference(aid)
 
     @app.post("/api/agents/{aid}/{action}")
     async def agent_action(aid: str, action: str, body: AgentAction | None = None):
@@ -542,7 +610,7 @@ def create_app(settings=None):
             raise HTTPException(404, "File not found")
         if target.stat().st_size > 2_000_000:
             raise ValueError("File exceeds the 2 MB editor limit; inspect through the terminal")
-        raw = target.read_bytes()
+        raw = await asyncio.to_thread(files.read_bytes, runtime.workspace(pid), path, 2_000_000)
         try:
             body = raw.decode("utf-8")
         except UnicodeDecodeError:
@@ -562,7 +630,7 @@ def create_app(settings=None):
         target = files.safe_path(root, body["path"])
         existed = target.exists()
         before = files.fingerprint(target) if existed else None
-        previous = target.read_text() if target.exists() else ""
+        previous = await asyncio.to_thread(files.read_text, root, body["path"], 2_000_000) if existed else ""
         if body.get("previous") != previous:
             raise HTTPException(409, "This file changed since you opened it. Reload before saving.")
         if len(body["content"].encode()) > 2_000_000:
@@ -637,8 +705,9 @@ def create_app(settings=None):
         if confirm != p["name"]:
             raise ValueError("Type the project name to confirm deletion from disk")
         await runtime.project_action(pid, "pause")
+        await runtime.workbench.delete_project(pid)
         await runtime.sandbox.remove(pid)
-        for path in (runtime.workspace(pid), runtime.sandbox.control(pid)):
+        for path in (runtime.workspace(pid), runtime.sandbox.control(pid), runtime.assets.root / pid):
             if path.exists():
                 await asyncio.to_thread(shutil.rmtree, path)
         for a in runtime.store.agents(pid):

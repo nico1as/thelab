@@ -11,6 +11,7 @@ from google.auth.exceptions import TransportError as AuthTransportError
 from google.genai import errors, types
 from pydantic import ValidationError
 
+from .assets import hydrate
 from .communication import (
     action_tools,
     validate_communication,
@@ -359,7 +360,7 @@ TOOLS = [
         "Suspend your work until the FIRST matching event: a public result handoff, message addressed to you, "
         "completion or blockage from "
         "selected agents (names or IDs), completion of jobs, replies to message IDs, or answers to your "
-        "human questions. Ordinary messages between those agents do not complete your dependency. "
+        "human questions, or decisions on your host-command approvals. Ordinary messages between those agents do not complete your dependency. "
         "Explain the dependency in reason. No periodic model calls. A direct request "
         "can also resume you. By default general room information resumes reflection while KEEPING your "
         "dependency pending: use it for independent work, or simply end your turn to return to this wait. "
@@ -368,7 +369,7 @@ TOOLS = [
         "recognized. On resuming inspect evidence and decide whether other dependencies remain. "
         "Use chat delivery=request first if you need a colleague's response; use reply_to for their answer. "
         "Use this only when no independent work can proceed. summary is optional public information.",
-        {"agents": A, "jobs": A, "replies": A, "questions": A, "reason": S, "summary": S, "listen_room": B, "cancel": B},
+        {"agents": A, "jobs": A, "replies": A, "questions": A, "approvals": A, "reason": S, "summary": S, "listen_room": B, "cancel": B},
         ["reason"],
     ),
     tool(
@@ -425,6 +426,20 @@ TOOLS = [
         ["summary"],
     ),
 ]
+
+TOOLS.extend([
+    tool("attachment", "List shared project attachments, inspect one using your current model's capabilities, or publish an immutable snapshot of a workspace deliverable. Original files are shared with all project agents; private captions stay in their conversation. Unsupported media is never analyzed by a different model automatically.",
+         {"operation": {"type": "string", "enum": ["list", "read", "publish"]}, "id": S, "path": S,
+          "caption": S, "channel": S}, ["operation"]),
+    tool("host_command", "Request HUMAN APPROVAL of one exact command on the human's machine. Ordinary code/tests belong in command inside the project container. No host command runs before approval; changing the command requires a new approval. Inspect your own request/result later; do not poll with repeated model calls.",
+         {"operation": {"type": "string", "enum": ["request", "inspect"]}, "command": S, "cwd": S,
+          "reason": S, "id": S, "output_offset": INTEGER}, ["operation"]),
+    tool("publish_entrypoint", "Give the human a runnable/testable project entry point in the workbench. This publishes the exact command and environment; it does not execute it. Use container to reuse the agents' installed dependencies. A service with a port opens an isolated web preview.",
+         {"label": S, "command": S, "cwd": S,
+          "target": {"type": "string", "enum": ["container", "host"]},
+          "kind": {"type": "string", "enum": ["run", "test", "service"]}, "port": INTEGER},
+         ["label", "command"]),
+])
 
 SYSTEM = """You are a general-purpose collaborator in THE LAB. Work with the human and your colleagues;
 respond in the human's language, directly and concisely. Everyone can research, code, debug, test,
@@ -505,6 +520,8 @@ Rerun when changes, failures or environment differences justify it. Browser beha
 validation; an API check does not execute JavaScript. State untested limits honestly. Never invent
 execution, metrics, coverage or rankings. Confirm how the human can access interactive deliverables.
 
+Attachments are shared files with immutable originals. Read relevant attachments with attachment; capability limitations are explicit. Publish useful images, reports or media with attachment(operation="publish"), and runnable/testable deliverables with publish_entrypoint. Human host execution requires approval for each exact command via host_command.
+
 Tools execute in the persistent container under /project. Use terminal commands for downloads,
 installation and filesystem work. Shell variables/cd do not persist between jobs; files and the Python
 environment do. Use environment_change=true for dependency installs; do not nest the same install lock.
@@ -541,7 +558,7 @@ class Gemini:
 
     async def context_usage(self, history, context):
         system = SYSTEM + "\nCurrent project state:\n" + context
-        contents = [types.Content.model_validate(c) for c in recovery_contents(history)]
+        contents = await asyncio.to_thread(hydrate, recovery_contents(history), self.s)
         try:
             result = await self.client.aio.models.count_tokens(
                 model=self.s.model, contents=contents,
@@ -552,7 +569,14 @@ class Gemini:
             if result.total_tokens is None:
                 raise ValueError("No token count")
             count, method = result.total_tokens, 'Vertex countTokens (system, tools, history)'
-        except (errors.APIError, httpx.HTTPError, ValueError):
+        except (errors.APIError, httpx.HTTPError, ValueError) as exc:
+            if any(part.inline_data for turn in contents for part in turn.parts or []):
+                raise ModelResponseError(
+                    "Gemini could not measure the context containing media. Original attachments are preserved; "
+                    "retry when token counting is available. No generation was sent with an unknown media size.",
+                    {"retryable": True, "attempt": 1, "failure_kind": "media_token_count",
+                     "finish_reason": "MEDIA_TOKEN_COUNT_UNAVAILABLE", "usage": {"input": 0, "output": 0}},
+                ) from exc
             count = len((system + json.dumps(action_tools(TOOLS)) + json.dumps(history)).encode()) + 1024
             method = 'conservative UTF-8 estimate; countTokens unavailable'
         # Reserve the response we actually request. A retry may grow only into remaining space.
@@ -603,7 +627,7 @@ class Gemini:
                 max_output_tokens=output_limit,
             )
             contents = recovery_contents(history, issues) if recovering or attempt > 1 else history
-            validated = [types.Content.model_validate(c) for c in contents]
+            validated = await asyncio.to_thread(hydrate, contents, self.s)
             try:
                 reply = await self.client.aio.models.generate_content(
                     model=self.s.model,

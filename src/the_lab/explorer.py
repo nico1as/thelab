@@ -63,7 +63,8 @@ class Explorer:
         with os.scandir(base) as scan:
             for entry in scan:
                 try:
-                    if entry.name in files.IGNORED or entry.is_symlink() or entry.name.endswith(".thelab-write"):
+                    if (entry.name in files.IGNORED or entry.is_symlink() or entry.name.endswith(".thelab-write")
+                            or entry.name.startswith(".thelab-write-")):
                         hidden += 1
                         continue
                     directory = entry.is_dir(follow_symlinks=False)

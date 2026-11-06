@@ -5,6 +5,8 @@
   <meta name="theme-color" content="#f7f7f2"><title>THE LAB — The shared workspace</title>
   <link rel="stylesheet" href="/static/vendor/katex/katex.min.css">
   <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/workbench.css">
+  <link rel="stylesheet" href="/static/vendor/xterm/xterm.css">
   <script src="/static/vendor/marked/marked.umd.js" defer></script>
   <script src="/static/vendor/dompurify/purify.min.js" defer></script>
   <script src="/static/vendor/katex/katex.min.js" defer></script>
@@ -13,12 +15,18 @@
   <script src="/static/explorer.js" defer></script>
   <script src="/static/vendor/ace/ace.js" defer></script>
   <script src="/static/editor.js" defer></script>
+  <script src="/static/vendor/xterm/xterm.js" defer></script>
+  <script src="/static/vendor/xterm/addon-fit.js" defer></script>
+  <script src="/static/workbench.js" defer></script>
+  <script src="/static/explorer_actions.js" defer></script>
+  <script src="/static/attachments.js" defer></script>
+  <script src="/static/history.js" defer></script>
   <script src="/static/app.js" defer></script>
 </head>
 <body>
 <div class="app">
   <aside class="navigation">
-    <a class="brand" href="/" aria-label="THE LAB home"><span class="brand-symbol">↗</span> THE LAB<span class="edition">02</span></a>
+    <a class="brand" href="/" aria-label="THE LAB home"><span class="brand-symbol">↗</span> THE LAB<span class="edition">0.6</span></a>
     <div class="nav-caption">YOUR WORKSPACE</div>
     <button class="new-project" data-action="new-project"><span>＋</span> New project</button>
     <div class="nav-caption project-caption">PROJECTS <span id="project-count">0</span></div>
@@ -28,25 +36,33 @@
   <main>
     <header class="topbar"><div class="breadcrumbs"><button class="mobile-menu icon-button" data-action="projects" aria-label="Projects and team">☰</button><span class="mobile-brand">THE LAB / </span><span id="project-name">Your workspace</span><span class="crumb-slash">/</span><span id="channel-name">Shared room</span></div><div class="header-actions"><span id="project-status" class="status-pill">Ready to start</span><button class="icon-button" data-action="settings" aria-label="Project settings">⚙</button></div></header>
     <div class="workspace">
-      <section id="file-workbench" class="file-workbench hidden" aria-label="File editor">
-        <div class="file-workbench-top"><button class="quiet" data-editor-action="chat">← Chat</button><button class="quiet" data-action="files">Files</button><span id="file-project"></span></div>
+      <div id="workbench-divider" class="workbench-divider hidden" role="separator" aria-label="Resize workbench" aria-orientation="vertical" tabindex="0"></div>
+      <section id="lab-workbench" class="lab-workbench hidden" aria-label="Project workbench">
+        <header class="workbench-header"><nav aria-label="Workbench views"><button data-workbench="editor">Editor</button><button data-workbench="terminal">Terminal</button><button data-workbench="preview">Preview</button><button data-workbench="assets">Files &amp; media</button><button data-workbench="history">History</button></nav><button class="icon-button" data-workbench="close" aria-label="Close workbench">×</button></header>
+        <section id="file-workbench" class="file-workbench hidden" aria-label="File editor">
+        <div class="file-workbench-top"><button class="quiet" data-workbench="terminal">⌁ Run / test</button><button class="quiet" data-action="files">Files</button><span id="file-project"></span></div>
         <nav id="file-tabs" class="file-tabs" aria-label="Open files"></nav>
-        <div class="file-editor-toolbar"><span id="file-path"></span><div id="file-view-controls" class="file-view-controls hidden"><button id="file-rendered" data-editor-action="preview" aria-pressed="false">Preview</button><button id="file-source" data-editor-action="source" aria-pressed="true">Code</button></div><button class="quiet" data-editor-action="search">Find</button><button class="quiet" data-editor-action="reload">Reload</button><button id="file-save" class="primary" data-editor-action="save" title="Save · Ctrl / Cmd + S">Save</button></div>
+        <div class="file-editor-toolbar"><span id="file-path"></span><div id="file-view-controls" class="file-view-controls hidden"><button id="file-rendered" data-editor-action="preview" aria-pressed="false">Preview</button><button id="file-source" data-editor-action="source" aria-pressed="true">Code</button></div><button class="quiet" data-file-publish>View artifact</button><button class="quiet" data-file-run="run">▷ Run</button><button class="quiet" data-file-run="test">Test</button><button class="quiet" data-editor-action="search">Find</button><button class="quiet" data-editor-action="reload">Reload</button><button id="file-save" class="primary" data-editor-action="save" title="Save · Ctrl / Cmd + S">Save</button></div>
         <details class="file-inspector"><summary>File details &amp; history</summary><div id="file-details"></div></details>
         <div id="file-code-area" class="file-code-area"><div id="file-editor" aria-label="Source code editor"></div></div>
         <article id="file-preview" class="file-preview message-text hidden" aria-label="Markdown preview"></article>
         <div id="file-binary" class="file-binary hidden"></div>
         <footer class="file-status"><span id="file-save-state" role="status"></span><span id="file-position"></span><span id="file-language"></span></footer>
       </section>
+      <section id="workbench-terminal" class="workbench-view hidden" aria-label="Run and test"></section>
+        <section id="workbench-preview" class="workbench-view hidden" aria-label="Application preview"></section>
+        <section id="workbench-assets" class="workbench-view hidden" aria-label="Project attachments"></section>
+        <section id="workbench-history" class="workbench-view hidden" aria-label="Project history"></section>
+      </section>
       <section class="conversation" aria-label="Conversation">
         <div class="conversation-header"><div><div class="eyebrow" id="room-eyebrow">YOU ARE PART OF THE TEAM</div><h1 id="room-title">A space to move forward together.</h1><p id="room-subtitle">Your ideas, your agents, a project with continuity.</p></div><button id="back-room" data-action="room" class="quiet hidden">↗ Shared room</button></div>
-        <div class="toolbar"><button class="compact-team" data-action="team">◉ Team</button><button data-action="memory">▤ Memory</button><button data-action="files">⌘ Files</button><button data-action="activity">⌁ Activity <span id="running-count"></span></button><button data-action="resources">Resources</button><button data-action="discussions">Discussions</button><button data-action="conversation">Conversation history</button><button id="toggle-working-notes" type="button" aria-pressed="false" title="Expand earlier progress and observed actions">Show progress details</button><span class="toolbar-spacer"></span></div>
+        <div class="toolbar"><button class="compact-team" data-action="team">◉ Team</button><button data-action="memory">▤ Memory</button><button data-action="files">⌘ Files</button><button data-workbench="terminal">▷ Run / test</button><button data-workbench="history">History</button><button data-action="activity">⌁ Activity <span id="running-count"></span></button><button data-action="resources">Resources</button><button data-action="discussions">Discussions</button><button data-action="conversation">Conversation history</button><button id="toggle-working-notes" type="button" aria-pressed="false" title="Expand earlier progress and observed actions">Show progress details</button><span class="toolbar-spacer"></span></div>
         <div id="pause-notice" class="pause-notice hidden" role="status"></div>
         <nav id="private-chats" class="private-chats hidden" aria-label="Private conversations"></nav>
-        <div id="question-strip"></div>
+        <div id="question-strip"></div><div id="host-approvals" aria-live="polite"></div>
         <div id="messages" class="messages" role="log" aria-live="polite" aria-relevant="additions"></div>
         <div id="empty" class="empty"><div class="empty-mark">↗</div><div class="eyebrow">IT STARTS WITH A QUESTION</div><h2>What shall we<br>explore together?</h2><p>Bring a problem, an idea or a project.<br>Build what comes next with your team.</p><button class="primary" data-action="new-project">Create my first project <span>↗</span></button><div class="empty-foot">A real workspace. Real execution.<br>You take part in every step that matters.</div></div>
-        <div class="compose-area"><div id="work-status" class="work-status hidden" role="status" aria-live="polite"></div><div id="reply-banner" class="reply-banner hidden"></div><form id="composer" class="composer"><label class="sr-only" for="message">Your message</label><textarea id="message" rows="2" placeholder="An idea, a question, a direction… @ to address an agent." disabled></textarea><div id="mentions" class="mentions hidden"></div><div class="compose-tools"><div class="kind-picker"><button type="button" class="kind active" data-kind="message">Message</button><button type="button" class="kind" data-kind="idea">Idea</button><button type="button" class="kind" data-kind="decision">Decision</button></div><div class="compose-actions"><button id="stop" type="button" class="stop" title="Pause the whole team" disabled>■ Stop</button><button id="send" type="submit" class="send" aria-label="Send message" disabled>↑</button></div></div></form><div class="model-controls"><button id="model-label" class="quiet" data-action="models" title="Choose or configure a model"></button><span id="model-switch-status" role="status"></span><button id="cancel-model-switch" type="button" class="quiet hidden">Cancel switch</button></div><div class="compose-hint"><span id="routing-hint">Your team is ready.</span><span>Enter to send · Shift+Enter for a new line</span></div></div>
+        <div class="compose-area"><div id="work-status" class="work-status hidden" role="status" aria-live="polite"></div><div id="reply-banner" class="reply-banner hidden"></div><form id="composer" class="composer"><label class="sr-only" for="message">Your message</label><textarea id="message" rows="2" placeholder="An idea, a question, a direction… @ to address an agent." disabled></textarea><div id="mentions" class="mentions hidden"></div><div id="attachment-drafts" class="attachment-drafts hidden"></div><input id="attachment-input" type="file" multiple hidden><div class="compose-tools"><button id="attach-file" class="quiet attach-button" type="button" aria-label="Attach files" title="Attach files · shared with your project team">＋</button><div class="kind-picker"><button type="button" class="kind active" data-kind="message">Message</button><button type="button" class="kind" data-kind="idea">Idea</button><button type="button" class="kind" data-kind="decision">Decision</button></div><div class="compose-actions"><button id="stop" type="button" class="stop" title="Pause the whole team" disabled>■ Stop</button><button id="send" type="submit" class="send" aria-label="Send message" disabled>↑</button></div></div></form><div class="model-controls"><button id="model-label" class="quiet" data-action="models" title="Choose or configure a model"></button><span id="model-switch-status" role="status"></span><button id="cancel-model-switch" type="button" class="quiet hidden">Cancel switch</button></div><div class="compose-hint"><span id="routing-hint">Your team is ready.</span><span>Enter to send · Shift+Enter for a new line</span></div></div>
       </section>
       <aside class="team-panel"><div class="panel-title"><h2>The team</h2><button class="icon-button" data-action="add-agent" aria-label="Add an agent">＋</button></div><p class="panel-intro">One conversation, multiple perspectives.</p><div class="human-card"><span class="avatar human-avatar">Y</span><div><strong>You <span class="you-badge">HUMAN</span></strong><small>Ideas, questions and decisions</small></div><span class="dot human-dot"></span></div><div id="team"></div><div class="team-note"><span>↗</span> Click a team member to talk directly. Mention them in the shared room to involve the team.</div><div class="project-pulse"><div class="eyebrow">PROJECT AT A GLANCE</div><div id="project-pulse"><p class="muted">Project activity will appear here.</p></div></div><button class="quiet budget-link" data-action="settings" id="budget-label">Adjust limits at any time</button></aside>
     </div>
@@ -58,14 +74,14 @@
 <label>Model<select id="quick-model" aria-label="Model"></select></label>
 <label>Thinking<select id="quick-thinking" aria-label="Thinking level"></select></label>
 <p id="quick-model-description" class="muted"></p>
-<p class="muted">Applies to all agents and projects. Current actions finish before switching; running commands continue.</p>
+<p id="quick-model-scope" class="muted"></p><details id="quick-custom"><summary>Custom model &amp; capacity</summary><div id="quick-custom-fields"></div></details>
 <p id="quick-model-result" class="notice" role="status"></p>
-<div class="settings-actions"><button id="quick-model-apply" class="primary" type="submit">Use model</button><button type="button" class="quiet" data-action="advanced-models">Advanced settings</button></div>
+<div class="settings-actions"><button id="quick-model-apply" class="primary" type="submit">Use model</button><button type="button" class="quiet" data-action="advanced-models">Workspace defaults</button></div>
 </form></dialog>
 <dialog id="create-dialog" class="dialog"><form id="create-form"><div class="dialog-top"><span class="eyebrow">A NEW SPACE TO EXPLORE</span><button type="button" class="icon-button" data-close>×</button></div><h2>Set a direction.<br>Build what comes next together.</h2><label>Project name<input name="name" placeholder="e.g. Understand and improve SmolVLA" maxlength="100" required></label><label>Your starting point<textarea name="objective" rows="5" placeholder="What problem do you want to solve? What constraints or ideas do you already have?"></textarea></label><p class="muted">The director joins the room. You can step in, suggest an idea or invite another agent at any time.</p><button class="primary" type="submit">Open project ↗</button></form></dialog>
 <dialog id="agent-dialog" class="dialog small-dialog"><form id="agent-form"><div class="dialog-top"><span class="eyebrow">A TEAMMATE, A TASK</span><button type="button" class="icon-button" data-close>×</button></div><h2>Invite an agent</h2><label>Name<input name="name" placeholder="Maya" pattern="[\wÀ-ÿ-]+" maxlength="32" required></label><label>Task<textarea name="task" placeholder="A question to explore, a test to run…" rows="4" required></textarea></label><p class="muted">Every agent can research, code, test and collaborate.</p><button class="primary" type="submit">Join the team ↗</button></form></dialog>
-<dialog id="settings-dialog" class="dialog small-dialog"><div class="dialog-top"><span class="eyebrow">YOU ARE IN CONTROL</span><button class="icon-button" data-close>×</button></div><h2>Project settings</h2><form id="budget-form"><label>Estimated budget · USD<input id="budget-usd" type="number" min="0.01" step="0.01" required></label><label>Total storage · GB<input id="budget-disk" type="number" min="0.01" step="0.01" required></label><label>Active agents<input id="budget-agents" type="number" min="1" max="32" step="1" required></label><label>Concurrent commands<input id="budget-jobs" type="number" min="1" max="64" step="1" required></label><p id="budget-detail" class="muted"></p><p id="pricing-note" class="notice"></p><button class="primary" type="submit">Save limits</button></form><details class="inference-settings"><summary>Models &amp; execution · all projects</summary>
-<p class="muted">Pause working agents before switching models. Existing projects and conversations are preserved.</p>
+<dialog id="settings-dialog" class="dialog small-dialog"><div class="dialog-top"><span class="eyebrow">YOU ARE IN CONTROL</span><button class="icon-button" data-close>×</button></div><h2>Project settings</h2><form id="budget-form"><label>Estimated budget · USD<input id="budget-usd" type="number" min="0.01" step="0.01" required></label><label>Total storage · GB<input id="budget-disk" type="number" min="0.01" step="0.01" required></label><label>Active agents<input id="budget-agents" type="number" min="1" max="32" step="1" required></label><label>Concurrent commands<input id="budget-jobs" type="number" min="1" max="64" step="1" required></label><p id="budget-detail" class="muted"></p><p id="pricing-note" class="notice"></p><button class="primary" type="submit">Save limits</button></form><details class="inference-settings"><summary>Defaults &amp; execution settings</summary>
+<p class="muted">Default inference settings apply to new projects. Choose a model for an existing agent on their team card.</p>
 <label>Choose a model<select id="model-preset" aria-label="Choose a model"></select></label>
 <p id="model-preset-description" class="muted"></p>
 <div class="settings-actions"><button id="local-start" type="button">Start local server</button><button id="local-stop" type="button">Release local GPU</button></div>
@@ -88,7 +104,7 @@
 </details>
 <p class="muted">Installed presets start the local server automatically when saved. One model is loaded at a time. Custom IDs and endpoints remain editable; provider access must be checked. There is no cloud fallback. Sandbox network access is unchanged. The command output limit stops an excessive producer and retains its captured log.</p>
 <button id="inference-check" type="button" class="quiet">Test connection · small API charge for Gemini</button>
-<button class="primary" type="submit">Save model &amp; execution settings</button>
+<button class="primary" type="submit">Save defaults &amp; execution settings</button>
 <p id="inference-result" class="notice" role="status"></p>
 </form></details><div class="settings-actions"><button class="quiet" data-action="pause-project">Ⅱ Pause project</button><button class="quiet" data-action="resume-project">↗ Resume project</button></div><div class="disk-location"><span class="eyebrow">PROJECT FOLDER</span><code id="project-path"></code></div><button class="danger-link" data-action="delete-project">Delete project and files…</button></dialog>
 <dialog id="drawer" class="drawer"><div class="drawer-top"><div><span class="eyebrow" id="drawer-eyebrow">IN THIS PROJECT</span><h2 id="drawer-title">Files</h2></div><button class="icon-button" data-close aria-label="Close panel">×</button></div><div id="drawer-content"></div></dialog>

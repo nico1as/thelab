@@ -23,7 +23,7 @@ Qwen3-Coder-Next has 80B total parameters and is a different memory/CPU-offload 
 Click the current model name below the message box. The compact picker offers **Model** and
 **Thinking** without opening project budgets. **Use model** switches at the next safe boundary
 after current model/tool actions finish; sandbox jobs continue. A pending switch can be cancelled.
-The choice applies to all projects and does not resume projects the human paused.
+Choose a model on an agent card to change that agent only. Children inherit their parent at creation. The global picker sets the default for new projects; existing teams keep their assignments. No change resumes a paused project.
 
 Gemini 3.7 supports Auto/Low/Medium/High; Gemini 2.5 Pro maps these controls to automatic
 or 1K/4K/8K thinking-token budgets. Qwen3.8 offers On/Off, while Qwen3-Coder Instruct is
@@ -34,8 +34,8 @@ Open **Advanced settings**, or **Project settings → Models & execution**, for 
 - Pick Gemini 3.7 Flash, Gemini 2.5 Pro, an installed Qwen or Gemma, or **Custom model / future release…**.
 - Review model ID, Vertex region, prices and local limits. Presets do not guarantee provider permission. A newly released Gemini may still be blocked by the organization's policy.
 - **Test connection** makes a tiny real request. It does not change the active selection, send project history or execute agent tools. Cloud checks may be billed; their usage is returned separately from project work.
-- **Save model & execution settings** changes the controller-wide selection for all agents/projects. Pause working agents first. Existing messages, notes and work remain, with a text handoff when the inference model changes. Saving does not resume a paused project.
-- Local presets automatically start the installed server on save and verify a real text response before saving the selection. If loading fails, the previous settings remain selected. Switching local models automatically unloads the previous one; only one is loaded by THE LAB at a time.
+- **Save model & execution settings** changes either the selected agent or the default for new projects, as indicated by the dialog title. Agent changes apply at a safe model/tool boundary. Existing messages, notes and work remain, with a text handoff when the inference model changes. Saving does not resume a paused project.
+- Local presets automatically start the installed server on save and verify a real text response before saving the selection. If loading fails, the previous settings remain selected. One local model type can coexist with cloud models in each team. Requests across projects are serialized before switching the single local engine, so another project cannot unload a model during its request.
 - **Release local GPU** stops THE LAB's managed inference server. It never kills an independently launched server. The server is also stopped cleanly with the controller; if local inference was selected, it is restarted when the controller starts again.
 
 The managed server uses `127.0.0.1:18080`, separate from project servers commonly using port 8080. Set `LAB_LOCAL_SERVER_PORT` before starting the controller to change it; local presets follow that port. Custom external URLs remain unchanged. An occupied managed port produces an actionable error, and THE LAB never adopts or kills the occupying process.

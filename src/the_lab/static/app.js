@@ -2,6 +2,9 @@
 const $ = (s) => document.querySelector(s);
 const state = {
     pid: null,
+    selectionEpoch: 0,
+    sendDraft: null,
+    modelAgent: null,
     data: null,
     projects: [],
     channel: 'room',
@@ -135,11 +138,14 @@ function renderProjects() {
     workspaceExplorer.render();
 }
 async function selectProject(pid) {
+    const selectionEpoch = ++state.selectionEpoch;
     fileWorkbench.hide();
     state.stream?.close();
     state.connected = false;
     state.activityOpen = false;
     state.pid = pid;
+    labWorkbench.changeProject();
+    projectAssets.load(pid).then(() => { if (state.pid === pid && state.data?.project.id === pid) render(); }).catch(error => toast(error.message));
     workspaceExplorer.projects.add(pid);
     workspaceExplorer.refresh(pid);
     state.channel = 'room';
@@ -158,23 +164,30 @@ async function selectProject(pid) {
     localStorage.setItem('lab-project', pid);
     renderProjects();
     await refresh();
+    if (selectionEpoch !== state.selectionEpoch || pid !== state.pid || state.data?.project.id !== pid) return;
     const eventPath = `/api/projects/${pid}/events?after=${state.data.event_cursor || 0}`;
     state.stream = labHost ? labHost.events(eventPath) : new EventSource(eventPath);
     state.stream.onopen = () => {
+        if (selectionEpoch !== state.selectionEpoch) return;
         state.connected = true;
+        labWorkbench.schedule();
         refresh().catch(e => toast(e.message));
         $('#connection').textContent = 'Connected · live';
         $('#connection-dot').classList.add('online')
     };
     state.stream.onerror = () => {
+        if (selectionEpoch !== state.selectionEpoch) return;
         state.connected = false;
         renderWorkStatus();
         $('#connection').textContent = 'Reconnecting…';
         $('#connection-dot').classList.remove('online')
     };
     state.stream.onmessage = event => {
+        if (selectionEpoch !== state.selectionEpoch) return;
         try {
             const kind = JSON.parse(event.data).kind;
+            if (kind.startsWith('host.') || ['workbench.started','workbench.finished','workbench.running','workbench.entrypoint','workbench.entrypoint_removed'].includes(kind)) labWorkbench.schedule();
+            if (kind.startsWith('asset.')) projectAssets.load(pid).then(() => { if (state.pid === pid && state.data?.project.id === pid) render(); }).catch(error => toast(error.message));
             if (['file.changed','tool.started','tool.completed','resource.updated','job.updated'].includes(kind)) workspaceExplorer.schedule();
         } catch { /* A reconnect will refresh the snapshot. */ }
         // Throttle: a continuous event stream must never postpone rendering forever.
@@ -284,6 +297,8 @@ function render() {
     const changes = agents.reduce((s, a) => s + changeCount(a.changes, 'created') + changeCount(a.changes, 'modified'), 0);
     $('#project-pulse').innerHTML = `<div class="pulse-row"><span>Questions for you</span><strong>${questions.filter(q => q.status === 'open').length}</strong></div><div class="pulse-row"><span>Completed commands</span><strong>${jobs.filter(j=>j.status==='completed').length}</strong></div><div class="pulse-row"><span>Available agents</span><strong>${agents.filter(a=>a.status==='idle').length}</strong></div><div class="pulse-row"><span>Reported changes*</span><strong>${changes}</strong></div><small style="margin-top:10px;font-size:9px">* Work intervals may overlap.</small>`;
     renderReply();
+    renderModelSelection();
+    projectAssets.renderDrafts();
     renderWorkStatus();
     fileWorkbench.syncBreadcrumb();
     if (state.activityOpen && $('#drawer').open) showActivity();
@@ -303,7 +318,7 @@ function renderQuestion(q) {
     if (q.kind === 'context') {
         const usage = agent(q.agent_id)?.context_usage;
         const detail = usage ? `${fmt(usage.input_tokens)} input tokens · ${fmt(usage.input_limit)} usable · ${fmt(usage.output_reserve)} reserved for the response` : 'Working context is full.';
-        return `<div class="question-card"><strong>${esc(name(q.agent_id))} needs context capacity</strong><p>${esc(detail)}</p><p>Original history is preserved. This is a context limit, not your spending budget. Review the settings, then retry this agent. Leaving this card open keeps it waiting.</p><div class="question-options"><button data-action="context-settings">Review context settings</button><button data-agent-action="retry_context" data-id="${esc(q.agent_id)}">Retry agent</button></div></div>`;
+        return `<div class="question-card"><strong>${esc(name(q.agent_id))} needs context capacity</strong><p>${esc(detail)}</p><p>Original history is preserved. This is a context limit, not your spending budget. Review the settings, then retry this agent. Leaving this card open keeps it waiting.</p><div class="question-options"><button data-context-agent="${esc(q.agent_id)}">Review context settings</button><button data-agent-action="retry_context" data-id="${esc(q.agent_id)}">Retry agent</button></div></div>`;
     }
     if (q.kind !== 'quota') return `<div class="question-card"><strong>${esc(name(q.agent_id))} ${q.blocking?'is waiting for your decision':'has a question for you'}</strong><p>${esc(q.question)}</p><div class="question-options">${q.options.map((o,i)=>`<button data-answer="${q.id}" data-option="${i}">${esc(o)}</button>`).join('')}<button data-reply="${q.id}">Write an answer ↗</button></div></div>`;
     const step = ['max_agents','max_jobs'].includes(q.quota_key) ? 1 : .01;
@@ -450,7 +465,7 @@ function renderMessage(m) {
     const conversational = m.purpose !== 'progress' && ['message', 'idea', 'decision', 'question', 'answer'].includes(m.kind);
     const badge = m.purpose === 'progress' ? 'Progress' : m.kind === 'update' ? 'Progress' : kinds[m.kind] || (conversational ? 'Chat' : '');
     const compact = m.kind === 'result' && m.text.length <= 400 && !m.text.includes('```');
-    return `<article class="message ${human ? 'human' : ''} kind-${esc(m.kind)} ${conversational ? 'conversation-message' : ''} ${compact?'compact-result':''}" data-message-id="${esc(m.id)}">${avatar(m.sender)}<div class="message-body"><div class="message-meta"><strong>${esc(m.sender_name === 'human' ? 'You' : m.sender_name || name(m.sender))}</strong>${badge ? `<span class="message-label">${badge}</span>` : ''}<time>${time}</time></div>${routing}${thread}<div class="message-text">${markdown(m.text)}</div>${footer}${discussion}</div></article>`;
+    return `<article class="message ${human ? 'human' : ''} kind-${esc(m.kind)} ${conversational ? 'conversation-message' : ''} ${compact?'compact-result':''}" data-message-id="${esc(m.id)}">${avatar(m.sender)}<div class="message-body"><div class="message-meta"><strong>${esc(m.sender_name === 'human' ? 'You' : m.sender_name || name(m.sender))}</strong>${badge ? `<span class="message-label">${badge}</span>` : ''}<time>${time}</time></div>${routing}${thread}<div class="message-text">${markdown(m.text)}</div>${projectAssets.message(m)}${footer}${discussion}</div></article>`;
 }
 
 function changeCount(changes, operation) {
@@ -545,7 +560,7 @@ function renderAgent(a) {
         ? `<button data-agent-action="wake" data-id="${a.id}">Wake</button><button data-agent-action="archive" data-id="${a.id}">Archive</button>`
         : `<button data-agent-action="${state.data.project.paused || ['idle','paused','failed'].includes(a.status)?'resume':'pause'}" data-id="${a.id}">${state.data.project.paused?'Resume project':a.status==='idle'?'Continue':['paused','failed'].includes(a.status)?'Resume':'Pause'}</button>${a.parent?`<button data-agent-action="sleep" data-id="${a.id}" ${busy?'disabled title="Wait for the handoff and active commands to finish"':''}>Sleep</button><button data-agent-action="archive" data-id="${a.id}" ${busy?'disabled':''}>Archive</button>`:''}`;
     const lifecycle = a.lifecycle ? `<small class="muted">Last ${esc(a.lifecycle.action)} · ${esc(a.lifecycle.actor==='human'?'You':name(a.lifecycle.actor))} · ${new Date(a.lifecycle.at*1000).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'})}</small>` : '';
-    return `<div class="agent-card ${state.channel===a.id?'selected':''}" data-agent-card="${esc(a.id)}"><button class="agent-main" data-agent="${a.id}">${avatar(a.id)}<div><strong>${esc(a.name)}</strong><small>${esc(agentStatus(a))}${a.parent?' · parent: '+esc(name(a.parent)):''}</small></div><span class="dot ${dot}"></span></button><div class="agent-current"><span class="card-section-label">Current activity</span><div class="agent-activity">${agentProgress(a)}</div>${lifecycle}</div>${recovery}<div class="agent-actions"><button data-agent-info="${a.id}">Task</button><button data-notebook="${a.id}">Notes</button><button data-rename="${a.id}">Rename</button>${controls}</div></div>`;
+    return `<div class="agent-card ${state.channel===a.id?'selected':''}" data-agent-card="${esc(a.id)}"><button class="agent-main" data-agent="${a.id}">${avatar(a.id)}<div><strong>${esc(a.name)}</strong><small>${esc(agentStatus(a))}${a.parent?' · parent: '+esc(name(a.parent)):''}</small></div><span class="dot ${dot}"></span></button><div class="agent-current"><span class="card-section-label">Current activity</span><div class="agent-activity">${agentProgress(a)}</div>${lifecycle}</div>${recovery}<button class="agent-model-button" data-agent-model="${esc(a.id)}">${esc(agentModelLabel(a))} ▾</button>${a.inference_error ? `<small class="agent-model-error">Model change: ${esc(a.inference_error)}</small>` : ''}<div class="agent-actions"><button data-agent-info="${a.id}">Task</button><button data-notebook="${a.id}">Notes</button><button data-rename="${a.id}">Rename</button>${controls}</div></div>`;
 }
 
 function renderReply() {
@@ -811,57 +826,90 @@ setInterval(() => {
     document.querySelectorAll('[data-elapsed]').forEach(el => { el.textContent = elapsed(el.dataset.elapsed); });
 }, 1000);
 const thinkingLabels = {auto: 'Auto', low: 'Low · faster', medium: 'Medium · balanced', high: 'High · deeper', on: 'On', off: 'Off'};
+function agentModelLabel(a) {
+    const config = a?.inference;
+    if (!config) return 'Choose model';
+    const model = config.provider === 'local' ? config.local_model : config.model;
+    const preset = state.modelCatalog?.presets.find(p => p.id === model);
+    const thinking = config.provider === 'local' ? (config.local_thinking ? 'on' : 'off') : config.thinking_level || 'auto';
+    return `${preset?.label || model} · ${thinkingLabels[thinking]?.split(' · ')[0] || thinking}${a.inference_pending ? ' · change pending' : ''}`;
+}
+function selectedModelAgent() { return agent(state.channel === 'room' ? state.data?.project.director : focusedAgent()); }
 function renderModelSelection() {
     if (!state.health) return;
-    const h = state.health;
-    const label = state.modelCatalog?.presets.find(p => p.id === h.model)?.label || h.model;
-    $('#model-label').textContent = `${label} · ${thinkingLabels[h.thinking]?.split(' · ')[0] || 'Auto'}`;
-    const change = h.model_switch;
-    $('#cancel-model-switch').classList.toggle('hidden', change?.status !== 'pending');
-    $('#model-switch-status').textContent = change?.status === 'pending' ? `Switching to ${change.model} after current actions…` : change?.status === 'applying' ? `Applying ${change.model}…` : change?.status === 'failed' ? `Switch failed: ${change.error}` : '';
+    const a = selectedModelAgent(), h = state.health;
+    $('#model-label').textContent = a ? `${a.name} · ${agentModelLabel(a)}` : `${h.model} · default for new projects`;
+    const change = a?.inference_pending || (!a && h.model_switch);
+    $('#cancel-model-switch').classList.toggle('hidden', !change);
+    $('#model-switch-status').textContent = change ? `Change pending · current actions finish first` : a?.inference_error ? `Model change failed: ${a.inference_error}` : '';
 }
-async function modelPicker() {
-    const [config, catalog] = await Promise.all([api('/inference'), api('/inference/catalog').catch(() => null)]);
-    if (!catalog || !catalog.presets.some(p => p.thinking)) {
-        await settings();
-        $('.inference-settings').open = true;
-        return toast('Restart the controller to activate the new model picker.');
-    }
+async function modelPicker(aid = selectedModelAgent()?.id) {
+    state.modelAgent = aid || null;
+    const [config, catalog] = await Promise.all([api(aid ? `/agents/${aid}/inference` : '/inference'), api('/inference/catalog')]);
     state.modelCatalog = catalog;
-    $('#quick-model').innerHTML = catalog.presets.map(p => `<option value="${esc(p.id)}" ${p.installed===false?'disabled':''}>${esc(p.label)}${p.installed===false?' · not installed':''}</option>`).join('');
+    state.modelConfig = config;
+    $('#quick-model').innerHTML = catalog.presets.map(p => `<option value="${esc(p.id)}" ${p.installed===false?'disabled':''}>${esc(p.label)}${p.installed===false?' · not installed':''}</option>`).join('') + '<option value="custom">Custom model / new release…</option>';
     const active = catalog.presets.find(p => p.settings.provider === config.provider && (config.provider === 'local' ? p.settings.local_model === config.local_model : p.settings.model === config.model));
-    $('#quick-model').value = active?.id || catalog.presets[0].id;
+    $('#quick-model').value = active?.id || 'custom';
+    $('#quick-model-scope').textContent = aid ? `Applies to ${name(aid)} only. New children inherit this model; existing teammates keep theirs. You control model changes. One local model can be shared by this team alongside Gemini.` : 'Default for newly created projects. Existing agents keep their model.';
+    $('#quick-model-result').textContent = config.pending ? 'A change is already waiting for the current action to finish.' : '';
+    renderCustomModel(config);
     populateThinking(active ? (config.provider === 'local' ? (config.local_thinking ? 'on' : 'off') : config.thinking_level || 'auto') : undefined);
-    $('#quick-model-result').textContent = active ? '' : 'Current model is custom. Use Advanced settings to edit it.';
     showDialog('#model-dialog');
+}
+function renderCustomModel(config) {
+    const fields = [
+        ['model','Gemini model','text'],['google_location','Vertex region','text'],
+        ['local_model','Local model alias','text'],['local_base_url','Local server URL','url'],
+        ['context_window_tokens','Cloud context budget · tokens','number'],['local_context_tokens','Local context · tokens','number'],
+        ['local_output_tokens','Local response limit · tokens','number'],
+        ['input_usd_per_million','Cloud input · USD / million tokens','number'],['output_usd_per_million','Cloud output · USD / million tokens','number']
+    ];
+    $('#quick-custom-fields').innerHTML = `<label>Provider<select id="custom-provider"><option value="gemini">Gemini · Vertex AI</option><option value="local">Local · compatible server</option></select></label>` + fields.map(([key,label,type]) => `<label>${label}<input data-custom-model="${key}" type="${type}" ${type === 'number' ? 'min="0" step="any"' : ''} value="${esc(config[key] ?? '')}"></label>`).join('') + '<p class="muted">The selected provider must support this model and context capacity. There is no automatic fallback.</p>';
+    $('#custom-provider').value = config.provider;
+    $('#custom-provider').onchange = () => populateThinking();
 }
 function populateThinking(selected) {
     const preset = state.modelCatalog.presets.find(p => p.id === $('#quick-model').value);
-    const choices = preset.thinking;
+    const choices = preset?.thinking || ($('#custom-provider').value === 'local' ? ['off','on'] : ['auto','low','medium','high']);
     const control = $('#quick-thinking');
     control.innerHTML = choices.map(value => `<option value="${value}">${thinkingLabels[value]}</option>`).join('');
-    control.value = choices.includes(selected) ? selected : preset.settings.local_thinking ? 'on' : choices[0];
+    control.value = choices.includes(selected) ? selected : preset?.settings.local_thinking ? 'on' : choices[0];
     control.disabled = choices.length === 1;
-    $('#quick-model-description').textContent = preset.description + (choices.length === 1 ? ' · This model has no adjustable thinking mode.' : preset.id === 'gemini-2.5-pro' ? ' · Levels use token budgets: 1K / 4K / 8K.' : '');
+    $('#quick-model-description').textContent = preset ? preset.description + (choices.length === 1 ? ' · This model has no adjustable thinking mode.' : '') : 'Enter the provider configuration below.';
+    $('#quick-custom').open = !preset;
 }
-$('#quick-model').addEventListener('change', () => populateThinking());
+$('#quick-model').addEventListener('change', () => {
+    const preset = state.modelCatalog.presets.find(item => item.id === $('#quick-model').value);
+    renderCustomModel({...state.modelConfig, ...(preset?.settings || {})});
+    populateThinking();
+});
 $('#cancel-model-switch').addEventListener('click', async () => {
     try {
-        await api('/inference/select', 'DELETE');
-        state.health = await api('/health');
+        const aid = selectedModelAgent()?.id;
+        await api(aid ? `/agents/${aid}/inference/select` : '/inference/select', 'DELETE');
+        if (aid) await refresh(); else state.health = await api('/health');
         renderModelSelection();
     } catch (err) { toast(err.message); }
 });
 $('#quick-model-form').addEventListener('submit', async e => {
     e.preventDefault();
-    const button = $('#quick-model-apply');
-    button.disabled = true;
+    const button = $('#quick-model-apply'); button.disabled = true;
     try {
-        const result = await api('/inference/select', 'POST', {preset: $('#quick-model').value, thinking: $('#quick-thinking').value});
-        $('#quick-model-result').textContent = result.notice;
+        const aid = state.modelAgent, base = aid ? `/agents/${aid}/inference` : '/inference';
+        let result;
+        if ($('#quick-model').value === 'custom' || $('#quick-custom').open) {
+            const config = {};
+            for (const input of document.querySelectorAll('[data-custom-model]')) config[input.dataset.customModel] = input.type === 'number' ? Number(input.value) : input.value;
+            config.provider = $('#custom-provider').value;
+            if (config.provider === 'local') config.local_thinking = $('#quick-thinking').value === 'on';
+            else config.thinking_level = $('#quick-thinking').value;
+            result = await api(base, 'PUT', aid ? config : {...state.modelConfig,...config});
+        } else result = await api(base + '/select', 'POST', {preset: $('#quick-model').value, thinking: $('#quick-thinking').value});
+        $('#quick-model-result').textContent = result.notice || 'Model selection saved.';
         state.health = await api('/health');
-        renderModelSelection();
-        $('#model-dialog').close();
+        if (state.pid) await refresh();
+        renderModelSelection(); $('#model-dialog').close();
     } catch (err) { $('#quick-model-result').textContent = err.message; }
     finally { button.disabled = false; }
 });
@@ -873,6 +921,7 @@ setInterval(async () => {
         state.health = await api('/health');
         renderModelSelection();
         if (state.pid && Date.now() - (state.lastSnapshotAt || 0) > 10000) await refresh();
+        if (state.pid && !state.connected) labWorkbench.schedule();
     } catch (_) { /* EventSource owns the connection indicator. */ }
     finally { state.healthPolling = false; }
 }, 5000);
@@ -1062,6 +1111,13 @@ document.addEventListener('click', async e => {
             const data = await api(`/projects/${state.pid}/memory/version?${new URLSearchParams({path:b.dataset.versionPath, revision:b.dataset.version})}`);
             await openFile(data.path, data.content);
         }
+        if (b.dataset.agentModel) await modelPicker(b.dataset.agentModel);
+        if (b.dataset.contextAgent) {
+            await modelPicker(b.dataset.contextAgent);
+            $('#quick-custom').open = true;
+            const key = state.modelConfig.provider === 'local' ? 'local_context_tokens' : 'context_window_tokens';
+            document.querySelector(`[data-custom-model="${key}"]`).focus();
+        }
         if (b.dataset.action) await action(b.dataset.action);
         if (b.dataset.teamBranch) {
             const key = `${state.pid}:${b.dataset.teamBranch}`;
@@ -1200,11 +1256,17 @@ $('#composer').addEventListener('submit', async e => {
     e.preventDefault();
     const draft = $('#message').value;
     const text = draft.trim();
-    if (!text || !state.pid || state.sending) return;
+    const attachments = projectAssets.ready();
+    if ((!text && !attachments.length) || !state.pid || state.sending) return;
+    if (projectAssets.busy()) return toast('Wait for your uploads to finish before sending.');
+    if (state.reply && attachments.length) return toast('Send attachments in a message, then answer the question.');
     const pid = state.pid, viewedChannel = state.channel;
     // Reading a colleague exchange never changes the human's private recipient.
     const channel = viewedChannel === 'room' ? 'room' : focusedAgent();
     const reply = state.reply, messageReply = state.messageReply;
+    const signature = JSON.stringify({pid, channel, text, attachments, kind:state.kind, reply, messageReply:messageReply?.id});
+    if (state.sendDraft?.signature !== signature) state.sendDraft = {signature, id:crypto.randomUUID()};
+    const requestId = state.sendDraft.id;
     state.sending = true;
     $('#send').disabled = true;
     try {
@@ -1213,14 +1275,20 @@ $('#composer').addEventListener('submit', async e => {
                 text
             });
         } else {
-            await api(`/projects/${pid}/messages`, 'POST', {
+            const sent = await api(`/projects/${pid}/messages`, 'POST', {
                 text,
                 channel,
                 kind: state.kind,
                 reply_to: messageReply?.channel === channel ? messageReply.id : null,
-                targets: []
-            })
+                targets: [], attachments, request_id:requestId
+            });
+            if (sent.attachment_warnings?.length) {
+                projectAssets.warnings.set(sent.id,sent.attachment_warnings);
+                toast(sent.attachment_warnings.map(w => `${name(w.agent_id)}: ${w.notice}`).join(' '));
+            }
         }
+        projectAssets.sent(attachments, pid);
+        if (state.sendDraft?.id === requestId) state.sendDraft = null;
         if (pid === state.pid && viewedChannel === state.channel) {
             // A live refresh or a slow request must not erase the next draft.
             if ($('#message').value === draft) {
@@ -1350,7 +1418,7 @@ $('#model-preset').addEventListener('change', e => {
         const field = $('#inference-form').elements.namedItem(key);
         if (field) field.value = String(value);
     }
-    $('#inference-result').textContent = 'Preset selected. Review the settings and save to switch. All projects share this selection.';
+    $('#inference-result').textContent = 'Preset selected. Review and save the default for new projects. Existing agents keep their models.';
 });
 for (const operation of ['start', 'stop']) {
     $(`#local-${operation}`).addEventListener('click', async e => {

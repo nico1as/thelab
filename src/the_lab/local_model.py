@@ -48,6 +48,13 @@ def chat_history(history):
     for turn in history:
         parts = turn.get("parts", [])
         texts = [p["text"] for p in parts if p.get("text") and not p.get("thought")]
+        for part in parts:
+            if part.get("_asset"):
+                texts.append(
+                    f"Attachment {part['_asset']['id']}: the current local adapter accepts text only. "
+                    "Its image/audio/video/PDF bytes were not provided to this model. "
+                    "Do not claim native analysis; the preserved file is still available."
+                )
         if turn.get("role") == "model":
             calls = []
             for p in parts:
@@ -222,17 +229,21 @@ class LocalModel:
                  + "\nInference is local. No cloud/web-search fallback is available.\n"
                  "Current project state:\n" + context}, *chat_history(history)]
 
+    async def effective_window(self):
+        if self._window is None:
+            props = await self.client.get(self.base_url.removesuffix('/v1') + '/props',
+                                          params={'model': self.s.local_model})
+            props.raise_for_status()
+            self._window = int(props.json()['default_generation_settings']['n_ctx'])
+        return min(self.s.local_context_tokens, self._window)
+
     async def context_usage(self, history, context):
         # Tokenize the actual rendered prompt, including tools and thinking template.
         body = self.request_body(self.messages(recovery_contents(history), context), tools=True)
         root = self.base_url.removesuffix('/v1')
         window = self.s.local_context_tokens
         try:
-            if self._window is None:
-                props = await self.client.get(root + '/props', params={'model': self.s.local_model})
-                props.raise_for_status()
-                self._window = int(props.json()['default_generation_settings']['n_ctx'])
-            window = min(window, self._window)
+            window = await self.effective_window()
             rendered = await self.client.post(root + '/apply-template', json=body)
             rendered.raise_for_status()
             tokenized = await self.client.post(root + '/tokenize', json={

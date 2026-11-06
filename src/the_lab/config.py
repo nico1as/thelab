@@ -45,6 +45,18 @@ class Settings(BaseSettings):
     input_usd_per_million: float = Field(default=0, ge=0)
     output_usd_per_million: float = Field(default=0, ge=0)
 
+    def reconfigured(self, updates):
+        """Validate a selection without reloading .env or losing controller credentials.
+
+        credentials_file uses a validation-only alias, so model_dump(by_alias=True)
+        alone cannot round-trip it. It remains controller-owned and is not one of
+        the persisted per-agent/public inference fields.
+        """
+        return type(self)(_env_file=None, **{
+            **self.model_dump(), **updates,
+            "GOOGLE_APPLICATION_CREDENTIALS": self.credentials_file,
+        })
+
     @property
     def active_model(self):
         return self.local_model if self.provider == "local" else self.model

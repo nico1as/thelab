@@ -48,6 +48,10 @@ class Store:
                 agent TEXT PRIMARY KEY REFERENCES records(id) ON DELETE CASCADE,
                 data TEXT NOT NULL
             );
+            CREATE UNIQUE INDEX IF NOT EXISTS human_message_request ON records(
+                project,json_extract(data,'$.request_id')
+            ) WHERE kind='message' AND json_extract(data,'$.sender')='human'
+                AND json_extract(data,'$.request_id') IS NOT NULL;
         """)
         # Large working histories/snapshots must not travel with every status update.
         # Atomic, lossless migration; normal readers still receive the complete agent.
@@ -157,6 +161,29 @@ class Store:
 
     def agents(self, project=None, limit=10000):
         return self.list("agent", project, limit, metadata_only=True)
+
+    def questions(self, project, status=None, agent_id=None, quota_key=None):
+        """Filter operational questions before pagination; old open questions stay visible."""
+        clauses, args = ["kind='question'", "project=?"], [project]
+        for field, value in (("status", status), ("agent_id", agent_id), ("quota_key", quota_key)):
+            if value is not None:
+                clauses.append("json_extract(data,'$." + field + "')=?")
+                args.append(value)
+        with self.lock:
+            rows = self.db.execute("SELECT data FROM records WHERE " + " AND ".join(clauses)
+                                   + " ORDER BY created,id", args).fetchall()
+        return [json.loads(row[0]) for row in rows]
+
+    def message_request(self, project, request_id):
+        if not request_id:
+            return None
+        with self.lock:
+            row = self.db.execute(
+                "SELECT data FROM records WHERE project=? AND kind='message' "
+                "AND json_extract(data,'$.sender')='human' AND json_extract(data,'$.request_id')=?",
+                (project, request_id),
+            ).fetchone()
+        return json.loads(row[0]) if row else None
 
     @staticmethod
     def compact_changes(changes, source=None):

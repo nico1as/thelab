@@ -1,5 +1,9 @@
 import hashlib
 import os
+import shutil
+import stat
+import uuid
+from contextlib import contextmanager
 from pathlib import Path
 
 MEMORY = ("OBJECTIVE.md", "STATE.md", "DECISIONS.md")
@@ -22,12 +26,132 @@ def safe_path(root, name):
     return path
 
 
+@contextmanager
+def parent_fd(root, name, *, create=False, internal=False):
+    """Walk from an anchored root without following replaced directory links."""
+    root = Path(root).resolve()
+    path = root / name if internal else safe_path(root, name)
+    relative = path.relative_to(root)
+    if not relative.parts or any(p in {"..", "."} for p in relative.parts):
+        raise ValueError("A regular file path is required")
+    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        for part in relative.parts[:-1]:
+            if create:
+                try:
+                    os.mkdir(part, dir_fd=fd)
+                except FileExistsError:
+                    pass
+            following = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            os.close(fd)
+            fd = following
+        yield fd, relative.name
+    finally:
+        os.close(fd)
+
+
+@contextmanager
+def open_regular(root, name, *, internal=False):
+    """No FIFO blocking, device reads or symlink races across a sandbox boundary."""
+    with parent_fd(root, name, internal=internal) as (parent, leaf):
+        fd = os.open(leaf, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError("Only regular files can be read")
+        with os.fdopen(fd, "rb", closefd=False) as stream:
+            yield stream
+    finally:
+        os.close(fd)
+
+
+def read_bytes(root, name, limit=2_000_000, *, internal=False):
+    with open_regular(root, name, internal=internal) as stream:
+        data = stream.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError(f"File exceeds the {limit:,} byte read limit; use a terminal or a smaller artifact")
+    return data
+
+
+def read_text(root, name, limit=2_000_000, *, internal=False):
+    return read_bytes(root, name, limit, internal=internal).decode("utf-8")
+
+
 def write(root, name, content):
+    write_bytes(root, name, content.encode("utf-8"))
+
+
+def write_bytes(root, name, content):
+    with parent_fd(root, name, create=True) as (parent, leaf):
+        temporary = ".thelab-write-" + uuid.uuid4().hex
+        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=parent)
+        try:
+            try:
+                previous = os.stat(leaf, dir_fd=parent, follow_symlinks=False)
+                if not stat.S_ISREG(previous.st_mode):
+                    raise ValueError("Only regular files can be replaced")
+                os.fchmod(fd, stat.S_IMODE(previous.st_mode))
+            except FileNotFoundError:
+                os.fchmod(fd, 0o644)
+            with os.fdopen(fd, "wb", closefd=False) as stream:
+                stream.write(content)
+                stream.flush()
+                os.fsync(fd)
+            os.replace(temporary, leaf, src_dir_fd=parent, dst_dir_fd=parent)
+        finally:
+            os.close(fd)
+            try:
+                os.unlink(temporary, dir_fd=parent)
+            except FileNotFoundError:
+                pass
+
+
+def operate(root, operation, name, destination=None, content="", recursive=False, previous_hash=None):
+    """Explicit human explorer changes. Nonempty directories need explicit recursive deletion."""
     path = safe_path(root, name)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temp = path.with_name(path.name + ".thelab-write")
-    temp.write_text(content)
-    temp.replace(path)
+    relative = path.relative_to(Path(root).resolve()).as_posix()
+    if not relative or relative == ".":
+        raise ValueError("The project root cannot be changed through the explorer")
+    if previous_hash and hashlib.sha256(read_bytes(root, name, 100_000_000)).hexdigest() != previous_hash:
+        raise ValueError("File changed since it was opened; reload before changing it")
+    with parent_fd(root, name, create=operation in {"create_file", "create_directory"}) as (parent, leaf):
+        if operation == "create_file":
+            data = content.encode("utf-8")
+            if len(data) > 2_000_000:
+                raise ValueError("File exceeds editor limit")
+            fd = os.open(leaf, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=parent)
+            with os.fdopen(fd, "wb") as output:
+                output.write(data)
+        elif operation == "create_directory":
+            os.mkdir(leaf, dir_fd=parent)
+        elif operation == "delete":
+            info = os.stat(leaf, dir_fd=parent, follow_symlinks=False)
+            if stat.S_ISDIR(info.st_mode):
+                if recursive:
+                    if not shutil.rmtree.avoids_symlink_attacks:
+                        raise ValueError("Safe recursive deletion is unavailable on this platform")
+                    shutil.rmtree(leaf, dir_fd=parent)
+                else:
+                    os.rmdir(leaf, dir_fd=parent)
+            elif stat.S_ISREG(info.st_mode):
+                os.unlink(leaf, dir_fd=parent)
+            else:
+                raise ValueError("Only regular files and directories can be changed")
+        elif operation == "move":
+            if not destination:
+                raise ValueError("Choose a destination path")
+            with parent_fd(root, destination, create=True) as (target, target_leaf):
+                # Linux renameat2 makes no-clobber moves atomic even while agents write.
+                import ctypes
+                library = ctypes.CDLL(None, use_errno=True)
+                rename = getattr(library, "renameat2", None)
+                if rename is None:
+                    raise ValueError("Atomic no-clobber moves are unavailable on this platform")
+                if rename(parent, os.fsencode(leaf), target, os.fsencode(target_leaf), 1) != 0:
+                    error = ctypes.get_errno()
+                    raise OSError(error, os.strerror(error))
+        else:
+            raise ValueError("Unknown explorer operation")
+    return {"path": relative, "operation": operation, "destination": destination}
 
 
 def apply_edits(text, edits):
@@ -73,9 +197,13 @@ def listing(root):
                          and not python_environment(Path(folder) / d))
         for name in sorted(names):
             path = Path(folder) / name
-            if path.is_symlink():
+            try:
+                info = path.lstat()
+            except FileNotFoundError:
                 continue
-            result.append({"path": str(path.relative_to(root)), "bytes": path.stat().st_size})
+            if not stat.S_ISREG(info.st_mode) or name.startswith(".thelab-write-"):
+                continue
+            result.append({"path": str(path.relative_to(root)), "bytes": info.st_size})
     return result
 
 
@@ -133,11 +261,17 @@ def line_page(text, start_line=1, line_count=200):
 def snapshot(root):
     result = {}
     for item in listing(root):
-        path = Path(root) / item["path"]
         if item["bytes"] > 256_000:
-            result[item["path"]] = (str(path.stat().st_mtime_ns), None)
+            try:
+                with open_regular(root, item["path"]) as stream:
+                    result[item["path"]] = (str(os.fstat(stream.fileno()).st_mtime_ns), None)
+            except (OSError, ValueError):
+                continue
         else:
-            data = path.read_bytes()
+            try:
+                data = read_bytes(root, item["path"], 256_000)
+            except (OSError, ValueError):
+                continue  # A concurrent replacement must not block/fail the whole inventory.
             result[item["path"]] = (
                 hashlib.sha256(data).hexdigest(),
                 data.decode(errors="replace").splitlines() if b"\0" not in data else None,

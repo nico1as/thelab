@@ -270,7 +270,7 @@ async def test_supervisor_reaps_orphans_and_long_wait_is_interruptible(tmp_path)
                 break
             await asyncio.sleep(0.1)
         assert not any(row[2].startswith("Z") for row in processes)
-        assert r.sandbox.rpc(p["id"], {"op": "health"})["supervisor_version"] == 4
+        assert r.sandbox.rpc(p["id"], {"op": "health"})["supervisor_version"] == 5
         r.intake(aid)  # consume completion notification before waiting again
         long_job = await r.tool(aid, "command", {"command": "sleep 21; echo long-finished"}, uid())
         result = await r.tool(aid, "job", {"id": long_job["job_id"], "operation": "wait"}, uid())

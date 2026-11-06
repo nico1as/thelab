@@ -72,7 +72,7 @@ const fileWorkbench = {
         this.visible = true;
         state.explorerOpen = false;
         if ($('#drawer').open) $('#drawer').close();
-        $('.workspace').classList.add('editing-file');
+        labWorkbench.show('editor', false);
         $('#file-workbench').classList.remove('hidden');
         this.editor.setSession(doc.session || this.emptySession);
         $('#file-path').textContent = doc.path;
@@ -120,7 +120,7 @@ const fileWorkbench = {
     hide() {
         ++this.request;
         this.visible = false;
-        $('.workspace').classList.remove('editing-file');
+        labWorkbench.hide();
         $('#file-workbench').classList.add('hidden');
         if (state.data) render();
     },
