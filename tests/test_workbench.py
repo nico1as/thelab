@@ -290,7 +290,7 @@ async def test_host_preview_cannot_proxy_unrelated_controller_or_machine_service
 
 
 @pytest.mark.asyncio
-async def test_workbench_routes_use_real_files_and_host_execution(tmp_path):
+async def test_file_routes_keep_legacy_run_evidence_without_execution_controls(tmp_path):
     runtime = Runtime(Settings(data_dir=tmp_path))
     runtime.closing = True
     project = runtime.project("Workbench API", "")
@@ -305,8 +305,10 @@ async def test_workbench_routes_use_real_files_and_host_execution(tmp_path):
             search = await client.get(prefix + "/files/search", params={"q": "hello"})
             assert search.json()["items"][0]["path"] == "hello.py"
             execution = await client.post(prefix + "/runs", json={"command": f"{os.sys.executable} hello.py", "target": "host"})
-            assert execution.status_code == 201
-            run = execution.json()
+            assert execution.status_code in {404, 405}
+            assert not bench.records('workbench_run', pid)
+            # Older receipts stay readable; their launcher is no longer exposed.
+            run = await bench.run(pid, f"{os.sys.executable} hello.py", target="host")
             assert (await finished(bench, pid, run["id"]))["status"] == "completed"
             output = await client.get(prefix + f"/runs/{run['id']}/output")
             assert "hello" in output.json()["text"]
@@ -363,8 +365,7 @@ async def test_agent_approval_wait_and_private_terminal_share_follow_real_events
     pid, aid = p['id'], p['director']
     peer = runtime.agent(pid, 'Peer', 'Independent task', aid)
     try:
-        approval = await runtime.tool(aid, 'host_command', {
-            'operation': 'request', 'command': 'printf approved', 'reason': 'Event test'}, uid())
+        approval = await runtime.workbench.request_host(aid, 'printf approved', request_id=uid())
         waiting = await runtime.tool(aid, 'wait_for', {
             'approvals': [approval['id']], 'reason': 'Waiting for exact-command approval'}, uid())
         assert waiting['yield']

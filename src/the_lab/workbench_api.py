@@ -1,32 +1,12 @@
-"""HTTP contracts for the workbench. Install before the project's catch-all action route."""
+"""File navigation and read-only compatibility for historical operator runs."""
 import asyncio
 from typing import Literal
 
-from fastapi import HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
 from . import files
 from .workbench import Workbench
-
-
-class RunCreate(BaseModel):
-    command: str = Field(min_length=1, max_length=30000)
-    cwd: str = Field(default=".", max_length=2000)
-    target: Literal["container", "host"] = "container"
-    kind: Literal["run", "test", "terminal", "service"] = "run"
-    port: int | None = Field(default=None, ge=1, le=65535)
-    label: str = Field(default="", max_length=120)
-    request_id: str | None = Field(default=None, min_length=1, max_length=120)
-
-
-class TerminalAction(BaseModel):
-    text: str = Field(default="", max_length=64000)
-    cols: int = Field(default=100, ge=20, le=400)
-    rows: int = Field(default=30, ge=5, le=200)
-
-
-class HostDecision(BaseModel):
-    approve: bool
 
 
 class FileOperation(BaseModel):
@@ -46,10 +26,6 @@ def install_workbench(app, runtime):
     async def snapshot(pid: str):
         return await workbench.snapshot(pid)
 
-    @app.post("/api/projects/{pid}/runs", status_code=201)
-    async def run(pid: str, body: RunCreate):
-        return await workbench.run(pid, **body.model_dump())
-
     @app.get("/api/projects/{pid}/runs/{key}")
     async def detail(pid: str, key: str):
         return await workbench.sync(workbench.get(pid, key))
@@ -58,31 +34,9 @@ def install_workbench(app, runtime):
     async def output(pid: str, key: str, offset: int = 0):
         return await asyncio.to_thread(workbench.output, pid, key, offset)
 
-    @app.post("/api/projects/{pid}/runs/{key}/{action}")
-    async def action(pid: str, key: str, action: str, body: TerminalAction | None = None):
-        return await workbench.action(pid, key, action, **(body or TerminalAction()).model_dump())
-
-    @app.post("/api/projects/{pid}/host-requests/{key}/decision")
-    async def decision(pid: str, key: str, body: HostDecision):
-        return await workbench.decide(pid, key, body.approve)
-
-    @app.get("/api/projects/{pid}/entrypoints")
-    async def entrypoints(pid: str):
-        runtime.workspace(pid)
-        return workbench.records("workbench_entrypoint", pid)
-
-    @app.post("/api/projects/{pid}/entrypoints", status_code=201)
-    async def entrypoint(pid: str, body: RunCreate):
-        value = body.model_dump(exclude={"request_id"})
-        return workbench.entrypoint(pid, **value)
-
-    @app.delete("/api/projects/{pid}/entrypoints/{key}")
-    async def delete_entrypoint(pid: str, key: str):
-        workbench.get(pid, key, "workbench_entrypoint")
-        with runtime.store.transaction():
-            runtime.store.db.execute("DELETE FROM records WHERE id=?", (key,))
-            runtime.store.event(pid, "workbench.entrypoint_removed", {"entrypoint_id": key})
-        return {"deleted": True}
+    @app.post("/api/projects/{pid}/runs/{key}/stop")
+    async def stop_legacy_run(pid: str, key: str):
+        return await workbench.action(pid, key, "stop")
 
     @app.post("/api/projects/{pid}/files/operation")
     async def file_operation(pid: str, body: FileOperation):
@@ -106,52 +60,5 @@ def install_workbench(app, runtime):
             return {"items": [{**item, "type": "file"} for item in matches[:limit]], "has_more": len(matches) > limit}
 
         return await asyncio.to_thread(find)
-
-    @app.websocket("/api/projects/{pid}/runs/{key}/terminal")
-    async def terminal(websocket: WebSocket, pid: str, key: str):
-        # HTTP middleware does not protect WebSockets. Enforce the same-origin rule here.
-        origin = websocket.headers.get("origin", "").rstrip("/")
-        host = websocket.headers.get("host", "")
-        if origin not in {f"http://{host}", f"https://{host}"} or host.split(":")[0] not in {"localhost", "127.0.0.1", "testserver"}:
-            await websocket.close(code=1008)
-            return
-        try:
-            workbench.get(pid, key)
-        except KeyError:
-            await websocket.close(code=1008)
-            return
-        await websocket.accept()
-        offset = max(0, int(websocket.query_params.get("offset", "0")))
-
-        async def receive():
-            while True:
-                payload = await websocket.receive_json()
-                action = payload.get("action", "input")
-                if action not in {"input", "resize"}:
-                    raise ValueError("Use input or resize on a terminal connection")
-                data = TerminalAction.model_validate({k: v for k, v in payload.items() if k != "action"})
-                await workbench.action(pid, key, action, **data.model_dump())
-
-        task = asyncio.create_task(receive())
-        try:
-            while not task.done():
-                page = await asyncio.to_thread(workbench.output, pid, key, offset)
-                state = await workbench.sync(workbench.get(pid, key))
-                page["status"] = state["status"]
-                if page["text"] or state["status"] not in {"starting", "running"}:
-                    await websocket.send_json(page)
-                offset = page["offset"]
-                if state["status"] not in {"starting", "running"} and not page["next_offset"]:
-                    break
-                await asyncio.sleep(0.1)
-        except (WebSocketDisconnect, OSError, ValueError):
-            pass
-        finally:
-            task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
-            try:
-                await websocket.close()
-            except (RuntimeError, WebSocketDisconnect, OSError):
-                pass
 
     return workbench

@@ -1,10 +1,14 @@
-"""Small tool adapters; the agent's model and mission remain owned by Runtime."""
+"""Publish chat deliverables and read historical operator runs.
+
+The removed run/test interface no longer exposes tools to start host commands or
+publish launch buttons. Old run records remain readable as project evidence.
+"""
 
 import asyncio
 
 from .assets import history_parts
 
-NAMES = {'attachment', 'host_command', 'publish_entrypoint'}
+NAMES = {'attachment'}
 
 
 async def execute(runtime, aid, name, args, key):
@@ -15,7 +19,7 @@ async def execute(runtime, aid, name, args, key):
         if operation == 'list':
             return {'items': runtime.assets.listing(pid)}
         if operation == 'publish':
-            item = await runtime.assets.publish(pid, aid, args['path'], key)
+            item = await runtime.assets.publish(pid, aid, args['path'], key, include=args.get('files'))
             caption = args.get('caption')
             if caption:
                 runtime.message(pid, aid, caption, channel=args.get('channel') or agent.get('reply_channel', 'room'),
@@ -30,23 +34,6 @@ async def execute(runtime, aid, name, args, key):
             runtime.store.patch(aid, pending_media=agent.get('pending_media', []) + additions)
             return {**item, 'notice': 'Content or an explicit capability limitation is appended after this tool round.'}
         raise ValueError('Unknown attachment operation')
-    if name == 'publish_entrypoint':
-        return runtime.workbench.entrypoint(pid, actor=aid, **args)
-    if name == 'host_command':
-        if args['operation'] == 'request':
-            approval = await runtime.workbench.request_host(aid, args['command'], args.get('cwd', '.'),
-                                                             request_id=key, label=args.get('reason', ''))
-            return {**approval, 'next': 'Continue independent work, or wait_for(approvals=[id], reason=...). The human decision wakes you without polling.'}
-        if args['operation'] == 'inspect':
-            item = runtime.workbench.get(pid, args['id'], 'workbench_approval')
-            if item['agent_id'] != aid:
-                raise ValueError('Inspect only your own host command approvals')
-            if item.get('run_id'):
-                run = await runtime.workbench.sync(runtime.workbench.get(pid, item['run_id']))
-                output = await asyncio.to_thread(runtime.workbench.output, pid, run['id'], args.get('output_offset', 0))
-                return {**item, 'run': run, 'output_page': output}
-            return item
-        raise ValueError('Unknown host command operation')
     raise ValueError('Unknown workbench tool')
 
 
@@ -71,7 +58,7 @@ async def inspect_run(runtime, aid, args):
     if not allowed:
         raise ValueError('This operator terminal has not been shared with you. Ask the human to share its run ID in your conversation.')
     if args['operation'] not in {'inspect', 'wait'}:
-        raise ValueError('Workbench terminals are controlled by the human. Request a new exact host command instead.')
+        raise ValueError('Historical operator terminals are controlled by the human. Use command for your project container.')
     deadline = time.monotonic() + args['wait_seconds'] if args.get('wait_seconds') else None
     while True:
         state = await runtime.workbench.sync(run)

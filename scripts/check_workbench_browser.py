@@ -1,17 +1,17 @@
-"""Real browser/API/PTY acceptance in temporary data, with no model requests.
+"""Real browser/API acceptance for chat deliverables, graph and file editing.
 
-Requires the configured Podman/Docker socket and THELAB sandbox image, plus
-/usr/bin/google-chrome. Reads Settings for that sandbox configuration only;
-never opens or mutates production projects. Outputs screenshots and result.json
-under artifacts/workbench-ui. Agent messages are seeded UI records, not model
-outputs. Terminal commands, uploads, previews and approvals execute for real.
+Uses temporary projects and real HTML/PNG/WAV/WebM/Python files. Messages are
+seeded UI fixtures, not generated model responses. No model requests or host
+command approvals are sent; no production project is read or changed.
 """
 
 import asyncio
 import base64
 import json
 import socket
+import subprocess
 import tempfile
+import wave
 from pathlib import Path
 
 import uvicorn
@@ -22,233 +22,179 @@ from the_lab.config import Settings
 
 
 async def main():
-    artifact = Path("artifacts/workbench-ui")
+    artifact = Path('artifacts/workbench-ui')
     artifact.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="thelab-workbench-ui-") as folder:
-        settings = Settings()
-        app = create_app(
-            Settings(
-                _env_file=None,
-                data_dir=Path(folder),
-                docker_host=settings.docker_host,
-                sandbox_image=settings.sandbox_image,
-                userns=settings.userns,
-                selinux=settings.selinux,
-            )
-        )
+    with tempfile.TemporaryDirectory(prefix='thelab-deliverables-ui-') as folder:
+        host = Settings()
+        app = create_app(Settings(_env_file=None, data_dir=Path(folder),
+                                  docker_host=host.docker_host, sandbox_image=host.sandbox_image,
+                                  userns=host.userns, selinux=host.selinux))
         runtime = app.state.runtime
-        project = runtime.project("Workbench validation", "")
-        pid = project["id"]
+        project = runtime.project('Motion design review', '')
+        pid, director = project['id'], project['director']
         runtime.store.patch(pid, paused=True)
-        child = runtime.agent(pid, "Researcher", "Inspect test evidence", project["director"])
+        child = runtime.agent(pid, 'Designer', 'Present an animation for review', director)
         root = runtime.workspace(pid)
-        (root / "hello.py").write_text("print('HELLO_WORKBENCH')\n")
-        (root / "README.md").write_text("# Workbench demo\n\nRun the script to see its output.\n")
-        (root / "index.html").write_text(
-            '<!doctype html><h1>Isolated live preview</h1><button onclick="this.textContent=42">Calculate</button>'
+        png = base64.b64decode(
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
         )
-        runtime.message(pid, "human", "Inspect the live outputs.", dispatch=False)
+        (root / 'pixel.png').write_bytes(png)
+        (root / 'motion.css').write_text(
+            'body{margin:0;display:grid;place-content:center;min-height:280px;'
+            'font:18px system-ui;background:#152238;color:#fff;text-align:center}'
+            '.orbit{width:75px;height:75px;margin:auto;border:7px solid #f1b56a;'
+            'border-left-color:transparent;border-radius:50%;animation:spin 3s linear infinite}'
+            '@keyframes spin{to{transform:rotate(360deg)}}'
+        )
+        (root / 'motion.js').write_text(
+            "window.renderIdentity=crypto.randomUUID();document.body.dataset.script='loaded';"
+            "document.querySelector('button').onclick=()=>document.querySelector('h1').textContent='Approved';"
+        )
+        (root / 'index.html').write_text(
+            '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="motion.css">'
+            '<div class="orbit"></div><h1>Orbital motion</h1><button>Approve this direction</button>'
+            '<img src="pixel.png" width="1" height="1"><script src="motion.js"></script>'
+        )
+        (root / 'hello.py').write_text('def answer():\n    return 42\n')
+        (root / 'README.md').write_text('# Motion design\n\nReview the result in the chat.\n')
+        with wave.open(str(root / 'sound.wav'), 'wb') as audio:
+            audio.setnchannels(1)
+            audio.setsampwidth(2)
+            audio.setframerate(8000)
+            audio.writeframes(b'\0\0' * 8000 * 30)
+        subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=c=blue:s=64x64:r=5',
+                        '-t', '1', '-an', '-c:v', 'libvpx-vp9', str(root / 'clip.webm')], check=True, timeout=30)
+        assets = {}
+        for filename in ['index.html', 'pixel.png', 'hello.py', 'sound.wav', 'clip.webm']:
+            assets[filename] = await runtime.assets.publish(pid, child['id'], filename)
+        runtime.message(pid, 'human', 'Create an orbital motion design and show me the result here.', dispatch=False)
+        reply = runtime.message(pid, child['id'],
+                                'Here is the motion design. Does this direction work for you?\n\n'
+                                '```python\ndef preview():\n    return "<script>window.unsafe = true</script>"\n```',
+                                attachments=[item['id'] for item in assets.values()], dispatch=False)
         sock = socket.socket()
-        sock.bind(("127.0.0.1", 0))
-        server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
+        sock.bind(('127.0.0.1', 0))
+        server = uvicorn.Server(uvicorn.Config(app, log_level='warning'))
         task = asyncio.create_task(server.serve(sockets=[sock]))
+        errors, failures = [], []
         browser = None
-        errors = []
-        failures = []
         try:
             while not server.started:
-                await asyncio.sleep(0.05)
+                await asyncio.sleep(.05)
             async with async_playwright() as pw:
-                browser = await pw.chromium.launch(
-                    executable_path="/usr/bin/google-chrome", args=["--no-sandbox"]
-                )
-                page = await browser.new_page(viewport={"width": 1500, "height": 1000})
-                page.on("pageerror", lambda error: errors.append(str(error)))
-                page.on(
-                    "response",
-                    lambda res: (
-                        failures.append(f"{res.status} {res.url}") if res.status >= 400 else None
-                    ),
-                )
-                await page.goto(f"http://127.0.0.1:{sock.getsockname()[1]}")
-                await expect(page.locator("#project-name")).to_have_text("Workbench validation")
-
-                # File context operations update the real workspace and preserve navigation.
-                async def new_file_name(dialog):
-                    await dialog.accept("scratch.py")
-
-                page.once("dialog", new_file_name)
-                await page.locator('[data-explorer-create="create_file"]').click()
-                await expect(page.locator("#file-path")).to_have_text("scratch.py")
-                assert (root / "scratch.py").is_file()
-                await page.locator('[data-explorer-file="scratch.py"]').click(button="right")
-
-                async def renamed_file(dialog):
-                    await dialog.accept("renamed.py")
-
-                page.once("dialog", renamed_file)
-                await page.locator('[data-file-operation="move"]').click()
-                await expect(page.locator("#file-path")).to_have_text("renamed.py")
-                assert (root / "renamed.py").is_file() and not (root / "scratch.py").exists()
-                await page.locator('[data-explorer-file="renamed.py"]').click(button="right")
-
-                async def accept_delete(dialog):
-                    await dialog.accept()
-
-                page.once("dialog", accept_delete)
-                await page.locator('[data-file-operation="delete"]').click()
-                await expect(page.locator('[data-explorer-file="renamed.py"]')).to_have_count(0)
-                assert not (root / "renamed.py").exists()
-                await page.locator(f'#team [data-agent-model="{child["id"]}"]').click()
-                await expect(page.locator("#quick-model-scope")).to_contain_text("Researcher only")
-                await expect(page.locator("#quick-model")).not_to_have_value("")
-                original_director = runtime.agent_inference(project["director"])
-                await page.locator("#quick-thinking").select_option("low")
-                await page.locator("#quick-model-apply").click()
-                await expect(page.locator("#model-dialog")).not_to_be_visible()
-                assert runtime.agent_inference(child["id"])["thinking_level"] == "low"
-                assert runtime.agent_inference(project["director"]) == original_director
-                await page.keyboard.press("Control+p")
-                await page.locator("#quick-open-query").fill("hello.py")
-                await page.locator('[data-quick-file="hello.py"]').click()
-                await expect(page.locator("#file-workbench")).to_be_visible()
-                await expect(page.locator(".conversation")).to_be_visible()
-                await page.evaluate("fileWorkbench.editor.setValue(\"print('HELLO_EDITED')\\n\")")
-                await page.locator("#file-save").click()
-                await expect(page.locator("#file-save-state")).to_have_text("Saved")
-                assert (root / "hello.py").read_text() == "print('HELLO_EDITED')\n"
-                await page.locator('[data-file-run="run"]').click()
-                await expect(page.locator("#run-form textarea")).to_have_value("python 'hello.py'")
-                await page.locator('#run-form select[name="target"]').select_option("host")
-                await page.locator('#run-form button[type="submit"]').click()
-                await expect(page.locator("#run-status")).to_contain_text("completed", timeout=20000)
-                await expect(page.locator(".xterm-rows")).to_contain_text("HELLO_EDITED")
-                await page.screenshot(path=str(artifact / "terminal-desktop.png"))
-                await page.locator("#run-form textarea").fill(
-                    "python -u -c \"print('READY', flush=True); print('GOT:' + input())\""
-                )
-                await page.locator('#run-form button[type="submit"]').click()
-                await expect(page.locator(".xterm-rows")).to_contain_text("READY")
-                await page.evaluate("labWorkbench.input('browser-input\\n')")
-                await expect(page.locator("#run-status")).to_contain_text("completed", timeout=20000)
-                await expect(page.locator(".xterm-rows")).to_contain_text("GOT:browser-input")
-                await page.locator("#run-form textarea").fill("python -u -c \"print('REAL_CONTAINER')\"")
-                await page.locator('#run-form select[name="target"]').select_option("container")
-                await page.locator('#run-form button[type="submit"]').click()
-                await expect(page.locator("#run-status")).to_contain_text("completed", timeout=30000)
-                await expect(page.locator(".xterm-rows")).to_contain_text("REAL_CONTAINER")
-                # Real isolated live service, including interaction inside the sandboxed iframe.
-                port_socket = socket.socket()
-                port_socket.bind(("127.0.0.1", 0))
-                service_port = port_socket.getsockname()[1]
-                port_socket.close()
-                await page.locator('#run-form select[name="target"]').select_option("host")
-                await page.locator('#run-form select[name="kind"]').select_option("service")
-                await page.locator("#run-form textarea").fill(
-                    f"python -m http.server {service_port} --bind 127.0.0.1"
-                )
-                await page.locator('#run-form input[name="port"]').fill(str(service_port))
-                await page.locator('#run-form button[type="submit"]').click()
-                await expect(page.locator("#run-status")).to_contain_text("running", timeout=15000)
-                await page.locator('.workbench-header [data-workbench="preview"]').click()
-                await expect(page.frame_locator(".application-preview").locator("h1")).to_have_text(
-                    "Isolated live preview", timeout=15000
-                )
-                await page.frame_locator(".application-preview").locator("button").click()
-                await expect(page.frame_locator(".application-preview").locator("button")).to_have_text(
-                    "42"
-                )
-                preview_url = await page.locator(".application-preview").get_attribute("src")
-                assert preview_url.split(":")[2].split("/")[0] != str(sock.getsockname()[1])
-                await page.screenshot(path=str(artifact / "preview-desktop.png"))
-                # Publish an immutable HTML snapshot; editing source must not alter the snapshot.
-                await page.evaluate("fileWorkbench.open('index.html')")
-                await page.locator("[data-file-publish]").click()
-                await expect(page.frame_locator(".asset-page").locator("h1")).to_have_text(
-                    "Isolated live preview"
-                )
-                (root / "index.html").write_text("<h1>Changed afterwards</h1>")
-                await expect(page.frame_locator(".asset-page").locator("h1")).to_have_text(
-                    "Isolated live preview"
-                )
-                # Pending host commands are visible in chat while the workbench is closed.
-                await page.locator('.workbench-header [data-workbench="close"]').click()
-                await runtime.workbench.request_host(
-                    child["id"], "python -c \"print('APPROVED_ONCE')\"", request_id="ui-approval"
-                )
-                await expect(page.locator("#host-approvals")).to_contain_text(
-                    "APPROVED_ONCE", timeout=10000
-                )
-                await page.locator('[data-host-decision="approve"]').click()
-                await expect(page.locator("#host-approvals")).not_to_contain_text("APPROVED_ONCE")
-                await page.locator(f'#team [data-agent="{child["id"]}"]').click()
-                png = base64.b64decode(
-                    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
-                )
-                await page.locator("#attachment-input").set_input_files(
-                    {"name": "pixel.png", "mimeType": "image/png", "buffer": png}
-                )
-                await expect(page.locator(".attachment-draft")).to_contain_text("ready")
-                await page.locator("#message").fill("Private caption with a shared file.")
-                await page.locator("#send").click()
-                await expect(page.locator("#messages")).to_contain_text(
-                    "Private caption with a shared file."
-                )
-                await expect(page.locator("#messages .asset-card img")).to_have_count(1)
+                browser = await pw.chromium.launch(executable_path='/usr/bin/google-chrome',
+                    args=['--no-sandbox', '--autoplay-policy=no-user-gesture-required'])
+                page = await browser.new_page(viewport={'width': 1500, 'height': 1000})
+                page.on('pageerror', lambda error: errors.append(str(error)))
+                page.on('response', lambda res: failures.append(f'{res.status} {res.url}') if res.status >= 400 else None)
+                origin = f'http://127.0.0.1:{sock.getsockname()[1]}'
+                await page.goto(origin)
+                await expect(page.locator('#project-name')).to_have_text('Motion design review')
+                await expect(page.locator('[data-workbench="terminal"], [data-file-run]')).to_have_count(0)
+                html_card = page.locator(f'#messages [data-asset-id="{assets["index.html"]["id"]}"]')
+                await html_card.scroll_into_view_if_needed()
+                iframe = html_card.locator('iframe')
+                frame = html_card.frame_locator('iframe')
+                await expect(frame.locator('h1')).to_have_text('Orbital motion')
+                await expect(frame.locator('body')).to_have_attribute('data-script', 'loaded')
+                assert await frame.locator('body').evaluate('el => getComputedStyle(el).backgroundColor') == 'rgb(21, 34, 56)'
+                await frame.locator('button').click()
+                await expect(frame.locator('h1')).to_have_text('Approved')
+                assert await iframe.get_attribute('sandbox') == 'allow-scripts'
+                assert await frame.locator('body').evaluate('''() => {
+                    try { return !!parent.document.body; } catch { return false; }
+                }''') is False
+                controller_access = await frame.locator('body').evaluate('''async (_, origin) => {
+                    try { await fetch(origin + '/api/health'); return true; } catch { return false; }
+                }''', origin)
+                assert controller_access is False
+                await page.evaluate('''() => {
+                    window.savedFrame = document.querySelector('#messages iframe');
+                    window.savedAudio = document.querySelector('#messages audio');
+                    savedAudio.currentTime = 2; return savedAudio.play();
+                }''')
+                runtime.message(pid, director, 'The animation is ready for your review.', dispatch=False)
+                runtime.store.event(pid, 'message.created', runtime.store.get(reply['id']))
+                await page.evaluate('refresh()')
+                await expect(page.locator('#messages')).to_contain_text('The animation is ready for your review.')
+                assert await page.evaluate('savedFrame === document.querySelector("#messages iframe")')
+                assert await page.evaluate('savedAudio === document.querySelector("#messages audio") && !savedAudio.paused && savedAudio.currentTime >= 2')
+                await expect(frame.locator('h1')).to_have_text('Approved')
+                await page.evaluate('savedAudio.pause()')
+                (root / 'index.html').write_text('<h1>Changed after publication</h1>')
+                (root / 'motion.js').write_text('document.body.textContent="Changed script"')
+                (root / 'motion.css').write_text('body{background:red}')
+                await html_card.locator('[data-asset-retry]').first.click()
+                await expect(frame.locator('h1')).to_have_text('Orbital motion')
+                await expect(frame.locator('body')).to_have_attribute('data-script', 'loaded')
+                assert await frame.locator('body').evaluate('el => getComputedStyle(el).backgroundColor') == 'rgb(21, 34, 56)'
+                await html_card.locator('[data-asset-source]').click()
+                await expect(html_card.locator('.asset-source code')).to_contain_text('<h1>Orbital motion</h1>')
+                await expect(html_card.locator('.asset-source .ace_tag').first).to_be_attached()
+                await html_card.locator('[data-asset-source]').click()
+                await expect(page.locator('#messages .asset-view-image img')).to_be_attached()
+                await expect(page.locator('#messages .asset-view-code .ace_keyword').first).to_be_attached()
+                assert await page.evaluate('window.unsafe === undefined')
+                assert await page.locator('#messages video').evaluate('el => el.readyState >= 1')
+                assert await page.locator('#messages .asset-view-image img').evaluate('el => el.naturalWidth') == 1
+                await page.locator(f'[data-message-id="{reply["id"]}"]').evaluate('el => el.scrollIntoView({block: "start"})')
+                await page.screenshot(path=str(artifact / 'inline-motion-desktop.png'))
                 await page.locator('.toolbar [data-workbench="history"]').click()
-                await expect(page.locator(".history-timeline li")).not_to_have_count(0)
-                await page.locator('[data-history-mode="graph"]').click()
-                await expect(page.locator(".history-graph-node")).not_to_have_count(0)
-                await page.locator(".history-graph-node").first.click()
-                await expect(page.locator("#history-detail")).to_contain_text("Original record")
-                await page.screenshot(path=str(artifact / "history-desktop.png"))
-                await page.locator('.workbench-header [data-workbench="assets"]').click()
-                await expect(page.locator(".asset-gallery .asset-card")).to_have_count(2)
-                await page.set_viewport_size({"width": 390, "height": 844})
-                assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (
-                    "Mobile overflow"
-                )
-                await page.screenshot(path=str(artifact / "mobile.png"))
+                await expect(page.locator('.history-graph-node')).not_to_have_count(0)
+                await page.locator('.history-graph-node').first.click()
+                await expect(page.locator('#history-detail')).to_contain_text('Original record')
+                await page.screenshot(path=str(artifact / 'history-desktop.png'))
+                await page.locator('[data-history-mode="timeline"]').click()
+                await expect(page.locator('.history-timeline li')).not_to_have_count(0)
                 await page.locator('.workbench-header [data-workbench="close"]').click()
-                assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (
-                    "Mobile chat overflow"
-                )
+                await page.locator(f'#team [data-agent-model="{child["id"]}"]').click()
+                original_director = runtime.agent_inference(director)
+                await page.locator('#quick-thinking').select_option('low')
+                await page.locator('#quick-model-apply').click()
+                await expect(page.locator('#model-dialog')).not_to_be_visible()
+                assert runtime.agent_inference(child['id'])['thinking_level'] == 'low'
+                assert runtime.agent_inference(director) == original_director
+                await page.keyboard.press('Control+p')
+                await page.locator('#quick-open-query').fill('hello.py')
+                await page.locator('[data-quick-file="hello.py"]').click()
+                await expect(page.locator('#file-workbench')).to_be_visible()
+                await page.evaluate('fileWorkbench.editor.setValue("print(42)\\n")')
+                await page.locator('#file-save').click()
+                await expect(page.locator('#file-save-state')).to_have_text('Saved')
+                assert (root / 'hello.py').read_text() == 'print(42)\n'
+                await page.locator('.workbench-header [data-workbench="close"]').click()
+                await page.locator(f'#team [data-agent="{child["id"]}"]').click()
+                await page.locator('#attachment-input').set_input_files({'name': 'reference.png', 'mimeType': 'image/png', 'buffer': png})
+                await expect(page.locator('.attachment-draft')).to_contain_text('ready')
+                await page.locator('#message').fill('Private caption with a shared reference.')
+                await page.locator('#send').click()
+                await expect(page.locator('#messages')).to_contain_text('Private caption with a shared reference.')
+                await expect(page.locator('#messages .asset-card img')).to_have_count(1)
+                await page.locator('#back-room').click()
+                await html_card.scroll_into_view_if_needed()
+                await page.set_viewport_size({'width': 390, 'height': 844})
+                assert await page.evaluate('document.documentElement.scrollWidth <= innerWidth'), 'Mobile chat overflow'
+                await html_card.scroll_into_view_if_needed()
+                await page.screenshot(path=str(artifact / 'inline-motion-mobile.png'))
                 assert not errors, errors
                 assert not failures, failures
-                report = {
-                    "browser_errors": errors,
-                    "http_errors": failures,
-                    "host_run": True,
-                    "container_run": True,
-                    "interactive_input": True,
-                    "private_attachment": True,
-                    "history_graph": True,
-                    "responsive": True,
-                    "host_approval": True,
-                    "isolated_live_web_preview": True,
-                    "immutable_html_snapshot": True,
-                    "model_calls": 0,
-                    "per_agent_model_change": True,
-                    "file_create_move_delete": True,
-                    "temporary_project": True,
-                }
-                (artifact / "result.json").write_text(json.dumps(report, indent=2))
+                report = dict(browser_errors=errors, http_errors=failures, inline_motion_html=True,
+                              bundled_css_js_image=True, immutable_html_snapshot=True,
+                              inline_image_audio_video=True, syntax_highlighted_code=True,
+                              preserved_iframe_and_audio_on_refresh=True, preview_isolation=True,
+                              private_attachment=True, history_graph=True, responsive=True,
+                              per_agent_model_change=True, file_edit_save=True,
+                              removed_run_test_ui=True, model_calls=0, temporary_project=True)
+                (artifact / 'result.json').write_text(json.dumps(report, indent=2))
                 print(json.dumps(report))
         finally:
-            print(json.dumps({"page_errors": errors, "http_errors": failures}), flush=True)
+            print(json.dumps({'page_errors': errors, 'http_errors': failures}), flush=True)
             if browser:
                 await browser.close()
-            for run in runtime.workbench.records("workbench_run", pid):
-                if run["status"] in {"starting", "running"}:
-                    try:
-                        await runtime.workbench.action(pid, run["id"], "stop")
-                    except Exception:
-                        pass
-            await runtime.sandbox.remove(pid)
             server.should_exit = True
             await asyncio.wait_for(task, 15)
             sock.close()
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     asyncio.run(main())

@@ -155,7 +155,7 @@ def create_app(settings=None):
         settings = runtime.s
         return {
             "status": "degraded" if runtime.monitor_errors else "ok",
-            "harness_version": "2026-11-06-collaborative-workbench",
+            "harness_version": "2026-11-06-inline-deliverables",
             "monitor_errors": runtime.monitor_errors,
             "token_context": True,
             "collaboration_events": True,
@@ -706,6 +706,7 @@ def create_app(settings=None):
             raise ValueError("Type the project name to confirm deletion from disk")
         await runtime.project_action(pid, "pause")
         await runtime.workbench.delete_project(pid)
+        await runtime.assets.delete_project(pid)
         await runtime.sandbox.remove(pid)
         for path in (runtime.workspace(pid), runtime.sandbox.control(pid), runtime.assets.root / pid):
             if path.exists():

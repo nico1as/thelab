@@ -1732,6 +1732,10 @@ class Runtime:
     async def tool(self, aid, name, args, key):
         a = self.store.get(aid, metadata_only=True)
         pid, root = a["project_id"], self.workspace(a["project_id"])
+        if name in {'host_command', 'publish_entrypoint'}:
+            raise ValueError('The integrated Run/Test interface was removed. Use command in the project container, '
+                             'or provide a setup/launch script for the human to run in their own terminal. '
+                             'Publish visual deliverables with attachment instead.')
         if name in workbench_tools.NAMES:
             return await workbench_tools.execute(self, aid, name, args, key)
         if name == 'resources':
@@ -1985,6 +1989,7 @@ class Runtime:
                 channel=channel,
                 kind="update" if args.get("audience") == "intention" else args.get('kind', 'message'),
                 discussion_state=args.get('discussion_state'),
+                attachments=args.get('attachments'),
             )
             return {"message_id": m["id"], "channel": m['channel'], "thread_id": m["thread_id"], "delivery": m["delivery"],
                     "recipients": m["targets"],
@@ -2512,6 +2517,13 @@ class Runtime:
         self.freeze_inference_defaults()
         for p in self.store.list("project", limit=10000):
             await asyncio.to_thread(self.memory.ensure, p["id"], self.store.agents(p["id"], 10000))
+            # Run/Test was removed from the UI. No agent should wait forever on
+            # a host-command approval the human can no longer answer.
+            for approval in self.workbench.records('workbench_approval', p['id'], pending=True):
+                record = self.store.patch(approval['id'], status='cancelled',
+                                          reason='Integrated Run/Test was removed; use a local launch script.')
+                self.store.event(p['id'], 'host.approval_decided', record)
+                self.workbench.notify_approval(record)
         # Restore the persisted loop and inbox. Never replay an uncertain shell command.
         for a in self.store.agents(limit=10000):
             if a.get("waiting_for"):
@@ -2615,4 +2627,5 @@ class Runtime:
         await asyncio.gather(*(provider.close() for provider in
                                {self.model, *self.providers.values()}), return_exceptions=True)
         await self.workbench.close()
+        await self.assets.close()
         self.store.close()

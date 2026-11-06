@@ -1,6 +1,8 @@
 """Real file, HTTP, SDK serialization and replay checks; no fabricated model outputs."""
 import hashlib
 import json
+import os
+from urllib.parse import urljoin
 
 import httpx
 import pytest
@@ -129,3 +131,116 @@ async def test_history_stable_pagination_links_and_immutable_artifact(app):
         assert saved == b'first result'
         agent = (await client.get(f'/api/projects/{pid}/history/record:{aid}')).json()
         assert 'history' not in agent['detail']
+
+
+@pytest.mark.asyncio
+async def test_html_artifact_captures_resources_recursively_and_stays_immutable(app):
+    runtime = app.state.runtime
+    project = runtime.project('Motion design', '')
+    pid = project['id']
+    workspace = runtime.workspace(pid)
+    (workspace / 'web').mkdir()
+    (workspace / 'web/css').mkdir()
+    (workspace / 'web/js').mkdir()
+    (workspace / 'web/images').mkdir()
+    (workspace / 'web/index.html').write_text('''<!doctype html><link rel="stylesheet" href="css/main.css">
+        <script type="module" src="js/main.js"></script><h1>Motion design</h1>''')
+    (workspace / 'web/css/main.css').write_text('@import "colors.css"; h1 {background: url(../images/star.svg)}')
+    (workspace / 'web/css/colors.css').write_text('h1 {color: red}')
+    (workspace / 'web/images/star.svg').write_text('<svg xmlns="http://www.w3.org/2000/svg"></svg>')
+    (workspace / 'web/js/main.js').write_text('import { animate } from "./animate.js"; animate();')
+    (workspace / 'web/js/animate.js').write_text('export function animate() { document.body.dataset.motion="ready"; }')
+    (workspace / 'web/data.json').write_text('{"duration": 1000}')
+    (workspace / 'web/root.js').write_text('import "./js/animate.js";')
+    with (workspace / 'web/index.html').open('a') as output:
+        output.write('<script type="module" src="/root.js"></script>')
+    (workspace / 'private.txt').write_text('not referenced')
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://testserver') as client:
+        response = await client.post(f'/api/projects/{pid}/assets/publish',
+                                     json={'path': 'web/index.html', 'files': ['web/data.json']})
+        assert response.status_code == 201, response.text
+        asset = response.json()
+        captured = {item['path'] for item in asset['bundle']['files']}
+        assert captured == {'web/css/main.css', 'web/css/colors.css', 'web/images/star.svg',
+                            'web/js/main.js', 'web/js/animate.js', 'web/data.json', 'web/root.js'}
+        assert not asset['bundle']['notices']
+        assert runtime.assets.bytes_used(pid) == asset['size'] + asset['bundle']['bytes']
+        preview = (await client.post(f'/api/projects/{pid}/assets/{asset["id"]}/preview')).json()
+        assert preview['url'].endswith('/web/index.html')
+        (workspace / 'web/css/colors.css').write_text('h1 {color: green}')
+        (workspace / 'web/index.html').write_text('replacement')
+        async with httpx.AsyncClient() as browser:
+            page = await browser.get(preview['url'])
+            assert page.status_code == 200
+            assert '<h1>Motion design</h1>' in page.text
+            assert "sandbox allow-scripts" in page.headers['content-security-policy']
+            assert "connect-src http://127.0.0.1:" in page.headers['content-security-policy']
+            css = await browser.get(urljoin(preview['url'], 'css/colors.css'))
+            assert css.text == 'h1 {color: red}'
+            code = await browser.get(urljoin(preview['url'], 'js/animate.js'))
+            assert 'javascript' in code.headers['content-type']
+            assert 'dataset.motion' in code.text
+            data = await browser.get(urljoin(preview['url'], 'data.json'))
+            assert data.json() == {'duration': 1000}
+            assert (await browser.get(urljoin(preview['url'], '/root.js'))).text == 'import "./js/animate.js";'
+            assert 'dataset.motion' in (await browser.get(urljoin(preview['url'], '/js/animate.js'))).text
+            assert (await browser.get(urljoin(preview['url'], '/private.txt'))).status_code == 404
+            assert (await browser.get(urljoin(preview['url'], '/api/projects'))).status_code == 404
+            assert (await browser.get(urljoin(preview['url'], '/web/%2e%2e/private.txt'))).status_code == 404
+            assert (await browser.post(preview['url'], content=b'mutation')).status_code == 405
+            assert (await browser.get(preview['url'], headers={'Host': 'untrusted.example'})).status_code == 403
+        await runtime.assets.delete_project(pid)
+        assert not runtime.assets.previews
+
+
+@pytest.mark.asyncio
+async def test_bundle_excludes_secrets_links_and_reports_unavailable_resources(app, tmp_path):
+    runtime = app.state.runtime
+    project = runtime.project('Confinement', '')
+    pid = project['id']
+    workspace = runtime.workspace(pid)
+    (workspace / '.env').write_text('SECRET=hidden')
+    (workspace / 'private.txt').write_text('secret through a symlink')
+    (workspace / 'linked.txt').symlink_to(workspace / 'private.txt')
+    outside = tmp_path / 'outside.txt'
+    outside.write_text('outside project')
+    (workspace / 'outside.txt').symlink_to(outside)
+    (workspace / 'pipe.txt').parent.mkdir(exist_ok=True)
+    os.mkfifo(workspace / 'pipe.txt')
+    (workspace / 'index.html').write_text('''<script src="https://cdn.example/lib.js"></script>
+        <script>fetch(".env"); fetch("linked.txt"); fetch("outside.txt"); fetch("pipe.txt");</script>
+        <img src="../../outside.txt"><img src="missing.png">''')
+    asset = await runtime.assets.publish(pid, project['director'], '/project/index.html')
+    assert not asset['bundle']['files']
+    assert any('External network' in warning for warning in asset['bundle']['notices'])
+    assert any('excluded' in warning for warning in asset['bundle']['notices'])
+    assert any('missing.png' in warning for warning in asset['bundle']['notices'])
+    for include in [['.env'], ['linked.txt'], ['outside.txt'], ['pipe.txt'], ['../../outside.txt']]:
+        with pytest.raises(ValueError):
+            await runtime.assets.publish(pid, project['director'], 'index.html', include=include)
+    with pytest.raises(ValueError):
+        await runtime.assets.publish(pid, project['director'], 'linked.txt')
+    assert not list(runtime.assets.root.glob('publish-*'))
+    assert not list(runtime.assets.root.glob('bundle-*'))
+    assert len(runtime.assets.listing(pid)) == 1
+
+
+@pytest.mark.asyncio
+async def test_html_bundle_storage_counts_toward_project_and_attachment_limit(app):
+    runtime = app.state.runtime
+    project = runtime.project('Bundle quota', '')
+    pid = project['id']
+    workspace = runtime.workspace(pid)
+    (workspace / 'index.html').write_text('<script src="app.js"></script>')
+    (workspace / 'app.js').write_text('x' * 400)
+    runtime.store.patch(pid, disk_bytes=runtime.project_disk_usage(pid) + 100)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://testserver') as client:
+        quota = await client.post(f'/api/projects/{pid}/assets/publish', json={'path': 'index.html'})
+        assert quota.status_code == 413, quota.text
+    assert not runtime.assets.listing(pid)
+    runtime.store.patch(pid, disk_bytes=100000)
+    runtime.assets.max_bytes = 100
+    with pytest.raises(ValueError, match='Cannot capture'):
+        await runtime.assets.publish(pid, project['director'], 'index.html', include=['app.js'])
+    assert not list(runtime.assets.root.glob('publish-*'))
+    assert not list(runtime.assets.root.glob('bundle-*'))

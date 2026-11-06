@@ -170,7 +170,6 @@ async function selectProject(pid) {
     state.stream.onopen = () => {
         if (selectionEpoch !== state.selectionEpoch) return;
         state.connected = true;
-        labWorkbench.schedule();
         refresh().catch(e => toast(e.message));
         $('#connection').textContent = 'Connected · live';
         $('#connection-dot').classList.add('online')
@@ -186,7 +185,6 @@ async function selectProject(pid) {
         if (selectionEpoch !== state.selectionEpoch) return;
         try {
             const kind = JSON.parse(event.data).kind;
-            if (kind.startsWith('host.') || ['workbench.started','workbench.finished','workbench.running','workbench.entrypoint','workbench.entrypoint_removed'].includes(kind)) labWorkbench.schedule();
             if (kind.startsWith('asset.')) projectAssets.load(pid).then(() => { if (state.pid === pid && state.data?.project.id === pid) render(); }).catch(error => toast(error.message));
             if (['file.changed','tool.started','tool.completed','resource.updated','job.updated'].includes(kind)) workspaceExplorer.schedule();
         } catch { /* A reconnect will refresh the snapshot. */ }
@@ -269,12 +267,7 @@ function render() {
     $('#toggle-working-notes').textContent = state.showWorkingNotes ? 'Hide progress details' : 'Show progress details';
     $('#toggle-working-notes').setAttribute('aria-pressed', String(state.showWorkingNotes));
     $('#toggle-working-notes').title = 'Expand earlier progress and observed actions; discussions always stay visible';
-    if (el.innerHTML !== html) {
-        const detailScroll = new Map([...el.querySelectorAll('.working-notes-content')].map(node => [node.id, node.scrollTop]));
-        el.innerHTML = html;
-        for (const node of el.querySelectorAll('.working-notes-content')) node.scrollTop = detailScroll.get(node.id) || 0;
-        if (atBottom || previous !== state.channel) el.scrollTop = el.scrollHeight
-    }
+    projectAssets.renderConversation(el, html, {scroll: atBottom || previous !== state.channel});
     el.dataset.channel = state.channel;
     $('#empty').classList.toggle('hidden', visible.length > 0);
     if (!visible.length) {
@@ -609,6 +602,7 @@ function showDrawer(title, html) {
     state.activityOpen = false;
     $('#drawer-title').textContent = title;
     $('#drawer-content').innerHTML = html;
+    projectAssets.hydrate($('#drawer-content'));
     if (!$('#drawer').open) showDialog('#drawer')
 }
 
@@ -921,7 +915,6 @@ setInterval(async () => {
         state.health = await api('/health');
         renderModelSelection();
         if (state.pid && Date.now() - (state.lastSnapshotAt || 0) > 10000) await refresh();
-        if (state.pid && !state.connected) labWorkbench.schedule();
     } catch (_) { /* EventSource owns the connection indicator. */ }
     finally { state.healthPolling = false; }
 }, 5000);

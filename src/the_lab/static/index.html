@@ -6,7 +6,7 @@
   <link rel="stylesheet" href="/static/vendor/katex/katex.min.css">
   <link rel="stylesheet" href="/static/style.css">
   <link rel="stylesheet" href="/static/workbench.css">
-  <link rel="stylesheet" href="/static/vendor/xterm/xterm.css">
+  <link rel="stylesheet" href="/static/deliverables.css">
   <script src="/static/vendor/marked/marked.umd.js" defer></script>
   <script src="/static/vendor/dompurify/purify.min.js" defer></script>
   <script src="/static/vendor/katex/katex.min.js" defer></script>
@@ -15,8 +15,6 @@
   <script src="/static/explorer.js" defer></script>
   <script src="/static/vendor/ace/ace.js" defer></script>
   <script src="/static/editor.js" defer></script>
-  <script src="/static/vendor/xterm/xterm.js" defer></script>
-  <script src="/static/vendor/xterm/addon-fit.js" defer></script>
   <script src="/static/workbench.js" defer></script>
   <script src="/static/explorer_actions.js" defer></script>
   <script src="/static/attachments.js" defer></script>
@@ -38,28 +36,26 @@
     <div class="workspace">
       <div id="workbench-divider" class="workbench-divider hidden" role="separator" aria-label="Resize workbench" aria-orientation="vertical" tabindex="0"></div>
       <section id="lab-workbench" class="lab-workbench hidden" aria-label="Project workbench">
-        <header class="workbench-header"><nav aria-label="Workbench views"><button data-workbench="editor">Editor</button><button data-workbench="terminal">Terminal</button><button data-workbench="preview">Preview</button><button data-workbench="assets">Files &amp; media</button><button data-workbench="history">History</button></nav><button class="icon-button" data-workbench="close" aria-label="Close workbench">×</button></header>
+        <header class="workbench-header"><nav aria-label="Workbench views"><button data-workbench="editor">Editor</button><button data-workbench="assets">Files &amp; media</button><button data-workbench="history">History</button></nav><button class="icon-button" data-workbench="close" aria-label="Close workbench">×</button></header>
         <section id="file-workbench" class="file-workbench hidden" aria-label="File editor">
-        <div class="file-workbench-top"><button class="quiet" data-workbench="terminal">⌁ Run / test</button><button class="quiet" data-action="files">Files</button><span id="file-project"></span></div>
+        <div class="file-workbench-top"><button class="quiet" data-action="files">Files</button><span id="file-project"></span></div>
         <nav id="file-tabs" class="file-tabs" aria-label="Open files"></nav>
-        <div class="file-editor-toolbar"><span id="file-path"></span><div id="file-view-controls" class="file-view-controls hidden"><button id="file-rendered" data-editor-action="preview" aria-pressed="false">Preview</button><button id="file-source" data-editor-action="source" aria-pressed="true">Code</button></div><button class="quiet" data-file-publish>View artifact</button><button class="quiet" data-file-run="run">▷ Run</button><button class="quiet" data-file-run="test">Test</button><button class="quiet" data-editor-action="search">Find</button><button class="quiet" data-editor-action="reload">Reload</button><button id="file-save" class="primary" data-editor-action="save" title="Save · Ctrl / Cmd + S">Save</button></div>
+        <div class="file-editor-toolbar"><span id="file-path"></span><div id="file-view-controls" class="file-view-controls hidden"><button id="file-rendered" data-editor-action="preview" aria-pressed="false">Preview</button><button id="file-source" data-editor-action="source" aria-pressed="true">Code</button></div><button class="quiet" data-file-publish>View artifact</button><button class="quiet" data-editor-action="search">Find</button><button class="quiet" data-editor-action="reload">Reload</button><button id="file-save" class="primary" data-editor-action="save" title="Save · Ctrl / Cmd + S">Save</button></div>
         <details class="file-inspector"><summary>File details &amp; history</summary><div id="file-details"></div></details>
         <div id="file-code-area" class="file-code-area"><div id="file-editor" aria-label="Source code editor"></div></div>
         <article id="file-preview" class="file-preview message-text hidden" aria-label="Markdown preview"></article>
         <div id="file-binary" class="file-binary hidden"></div>
         <footer class="file-status"><span id="file-save-state" role="status"></span><span id="file-position"></span><span id="file-language"></span></footer>
       </section>
-      <section id="workbench-terminal" class="workbench-view hidden" aria-label="Run and test"></section>
-        <section id="workbench-preview" class="workbench-view hidden" aria-label="Application preview"></section>
         <section id="workbench-assets" class="workbench-view hidden" aria-label="Project attachments"></section>
         <section id="workbench-history" class="workbench-view hidden" aria-label="Project history"></section>
       </section>
       <section class="conversation" aria-label="Conversation">
         <div class="conversation-header"><div><div class="eyebrow" id="room-eyebrow">YOU ARE PART OF THE TEAM</div><h1 id="room-title">A space to move forward together.</h1><p id="room-subtitle">Your ideas, your agents, a project with continuity.</p></div><button id="back-room" data-action="room" class="quiet hidden">↗ Shared room</button></div>
-        <div class="toolbar"><button class="compact-team" data-action="team">◉ Team</button><button data-action="memory">▤ Memory</button><button data-action="files">⌘ Files</button><button data-workbench="terminal">▷ Run / test</button><button data-workbench="history">History</button><button data-action="activity">⌁ Activity <span id="running-count"></span></button><button data-action="resources">Resources</button><button data-action="discussions">Discussions</button><button data-action="conversation">Conversation history</button><button id="toggle-working-notes" type="button" aria-pressed="false" title="Expand earlier progress and observed actions">Show progress details</button><span class="toolbar-spacer"></span></div>
+        <div class="toolbar"><button class="compact-team" data-action="team">◉ Team</button><button class="decision-graph-button" data-workbench="history" data-history-view="graph" title="Follow recorded requests, actions and results">◇ Decision graph</button><button data-action="memory">▤ Memory</button><button data-action="files">⌘ Files</button><button data-action="activity">⌁ Activity <span id="running-count"></span></button><button data-action="resources">Resources</button><button data-action="discussions">Discussions</button><button data-action="conversation">Conversation history</button><button id="toggle-working-notes" type="button" aria-pressed="false" title="Expand earlier progress and observed actions">Show progress details</button><span class="toolbar-spacer"></span></div>
         <div id="pause-notice" class="pause-notice hidden" role="status"></div>
         <nav id="private-chats" class="private-chats hidden" aria-label="Private conversations"></nav>
-        <div id="question-strip"></div><div id="host-approvals" aria-live="polite"></div>
+        <div id="question-strip"></div>
         <div id="messages" class="messages" role="log" aria-live="polite" aria-relevant="additions"></div>
         <div id="empty" class="empty"><div class="empty-mark">↗</div><div class="eyebrow">IT STARTS WITH A QUESTION</div><h2>What shall we<br>explore together?</h2><p>Bring a problem, an idea or a project.<br>Build what comes next with your team.</p><button class="primary" data-action="new-project">Create my first project <span>↗</span></button><div class="empty-foot">A real workspace. Real execution.<br>You take part in every step that matters.</div></div>
         <div class="compose-area"><div id="work-status" class="work-status hidden" role="status" aria-live="polite"></div><div id="reply-banner" class="reply-banner hidden"></div><form id="composer" class="composer"><label class="sr-only" for="message">Your message</label><textarea id="message" rows="2" placeholder="An idea, a question, a direction… @ to address an agent." disabled></textarea><div id="mentions" class="mentions hidden"></div><div id="attachment-drafts" class="attachment-drafts hidden"></div><input id="attachment-input" type="file" multiple hidden><div class="compose-tools"><button id="attach-file" class="quiet attach-button" type="button" aria-label="Attach files" title="Attach files · shared with your project team">＋</button><div class="kind-picker"><button type="button" class="kind active" data-kind="message">Message</button><button type="button" class="kind" data-kind="idea">Idea</button><button type="button" class="kind" data-kind="decision">Decision</button></div><div class="compose-actions"><button id="stop" type="button" class="stop" title="Pause the whole team" disabled>■ Stop</button><button id="send" type="submit" class="send" aria-label="Send message" disabled>↑</button></div></div></form><div class="model-controls"><button id="model-label" class="quiet" data-action="models" title="Choose or configure a model"></button><span id="model-switch-status" role="status"></span><button id="cancel-model-switch" type="button" class="quiet hidden">Cancel switch</button></div><div class="compose-hint"><span id="routing-hint">Your team is ready.</span><span>Enter to send · Shift+Enter for a new line</span></div></div>

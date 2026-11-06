@@ -310,7 +310,8 @@ TOOLS = [
         "Use reply_to to link answers to their actual request. Optional discussion_state=resolved/open "
         "closes/reopens a thread YOU originally started; reply_to and a useful explanation are required. "
         "A reply alone is not resolution. Do not close another author's discussion. "
-        "Optional kind=idea/decision labels what you explicitly propose or decide; it does not change anyone's mission.",
+        "Optional kind=idea/decision labels what you explicitly propose or decide; it does not change anyone's mission. "
+        "attachments accepts published attachment IDs to show images, audio, video, HTML previews or code directly under this message.",
         {
             "text": S,
             "channel": S,
@@ -321,6 +322,7 @@ TOOLS = [
             "audience": {"type": "string", "enum": ["team", "human", "intention"]},
             "discussion_state": {"type": "string", "enum": ["open", "resolved"]},
             "kind": {"type": "string", "enum": ["message", "idea", "decision"]},
+            "attachments": A,
         },
         ["text"],
     ),
@@ -360,7 +362,7 @@ TOOLS = [
         "Suspend your work until the FIRST matching event: a public result handoff, message addressed to you, "
         "completion or blockage from "
         "selected agents (names or IDs), completion of jobs, replies to message IDs, or answers to your "
-        "human questions, or decisions on your host-command approvals. Ordinary messages between those agents do not complete your dependency. "
+        "human questions. Ordinary messages between those agents do not complete your dependency. "
         "Explain the dependency in reason. No periodic model calls. A direct request "
         "can also resume you. By default general room information resumes reflection while KEEPING your "
         "dependency pending: use it for independent work, or simply end your turn to return to this wait. "
@@ -369,7 +371,7 @@ TOOLS = [
         "recognized. On resuming inspect evidence and decide whether other dependencies remain. "
         "Use chat delivery=request first if you need a colleague's response; use reply_to for their answer. "
         "Use this only when no independent work can proceed. summary is optional public information.",
-        {"agents": A, "jobs": A, "replies": A, "questions": A, "approvals": A, "reason": S, "summary": S, "listen_room": B, "cancel": B},
+        {"agents": A, "jobs": A, "replies": A, "questions": A, "reason": S, "summary": S, "listen_room": B, "cancel": B},
         ["reason"],
     ),
     tool(
@@ -428,17 +430,9 @@ TOOLS = [
 ]
 
 TOOLS.extend([
-    tool("attachment", "List shared project attachments, inspect one using your current model's capabilities, or publish an immutable snapshot of a workspace deliverable. Original files are shared with all project agents; private captions stay in their conversation. Unsupported media is never analyzed by a different model automatically.",
+    tool("attachment", "List shared project attachments, inspect one using your current model's capabilities, or publish an immutable snapshot of a workspace deliverable. To show the result directly in the chat, publish with a caption, or pass the returned ID to chat.attachments. Images, audio, video, HTML/SVG previews and source code render under your message. For web output publish the static built HTML, not JSX or server source. Local referenced resources are captured; files optionally adds workspace-relative resources loaded through variable paths. Original files are shared with all project agents; private captions stay in their conversation. Unsupported media is never analyzed by a different model automatically.",
          {"operation": {"type": "string", "enum": ["list", "read", "publish"]}, "id": S, "path": S,
-          "caption": S, "channel": S}, ["operation"]),
-    tool("host_command", "Request HUMAN APPROVAL of one exact command on the human's machine. Ordinary code/tests belong in command inside the project container. No host command runs before approval; changing the command requires a new approval. Inspect your own request/result later; do not poll with repeated model calls.",
-         {"operation": {"type": "string", "enum": ["request", "inspect"]}, "command": S, "cwd": S,
-          "reason": S, "id": S, "output_offset": INTEGER}, ["operation"]),
-    tool("publish_entrypoint", "Give the human a runnable/testable project entry point in the workbench. This publishes the exact command and environment; it does not execute it. Use container to reuse the agents' installed dependencies. A service with a port opens an isolated web preview.",
-         {"label": S, "command": S, "cwd": S,
-          "target": {"type": "string", "enum": ["container", "host"]},
-          "kind": {"type": "string", "enum": ["run", "test", "service"]}, "port": INTEGER},
-         ["label", "command"]),
+          "caption": S, "channel": S, "files": A}, ["operation"]),
 ])
 
 SYSTEM = """You are a general-purpose collaborator in THE LAB. Work with the human and your colleagues;
@@ -520,7 +514,7 @@ Rerun when changes, failures or environment differences justify it. Browser beha
 validation; an API check does not execute JavaScript. State untested limits honestly. Never invent
 execution, metrics, coverage or rankings. Confirm how the human can access interactive deliverables.
 
-Attachments are shared files with immutable originals. Read relevant attachments with attachment; capability limitations are explicit. Publish useful images, reports or media with attachment(operation="publish"), and runnable/testable deliverables with publish_entrypoint. Human host execution requires approval for each exact command via host_command.
+Attachments are shared files with immutable originals. Read relevant attachments with attachment; capability limitations are explicit. Show a visual or media deliverable directly in the conversation with attachment(operation="publish", path=..., caption=...), or publish files then use chat(attachments=[IDs], text=...). HTML/CSS/JavaScript animations run in an isolated inline preview; source code, images, audio and video are displayed under your message. Prefer local dependencies or a self-contained HTML build for a browser deliverable; a backend-dependent application still needs to run separately. When the human wants to run the project on their machine, provide a setup/launch script and the command to use in their own terminal. Your own implementation and tests continue in the project container.
 
 Tools execute in the persistent container under /project. Use terminal commands for downloads,
 installation and filesystem work. Shell variables/cd do not persist between jobs; files and the Python
