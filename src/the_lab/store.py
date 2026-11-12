@@ -8,6 +8,7 @@ import uuid
 from contextlib import contextmanager
 
 from .channels import access_sql
+from .storage import prepare
 
 
 def uid():
@@ -20,6 +21,7 @@ class Store:
         self.lock = threading.RLock()
         self.db = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
+        prepare(self.db, path)
         self.db.executescript("""
             PRAGMA journal_mode=WAL;
             PRAGMA foreign_keys=ON;

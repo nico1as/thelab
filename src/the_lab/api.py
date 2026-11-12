@@ -155,7 +155,8 @@ def create_app(settings=None):
         settings = runtime.s
         return {
             "status": "degraded" if runtime.monitor_errors else "ok",
-            "harness_version": "2026-11-06-inline-deliverables",
+            "harness_version": "2026-11-12-incremental-storage",
+            "storage_maintenance": runtime.storage_maintenance,
             "monitor_errors": runtime.monitor_errors,
             "token_context": True,
             "collaboration_events": True,

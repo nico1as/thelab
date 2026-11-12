@@ -25,6 +25,8 @@ Avec Podman rootless : `LAB_USERNS=keep-id`, `LAB_SELINUX=true` si nécessaire, 
 
 L’application écoute uniquement sur loopback. Pour y accéder depuis un autre ordinateur, utiliser un tunnel SSH. Elle n’a pas encore d’authentification multiutilisateur et ne doit pas être exposée directement sur Internet.
 
+La suppression d’un projet retire ses fichiers et ses données SQLite. L’espace SQLite libéré est ensuite rendu au disque par petits lots lorsque le contrôleur n’a plus de travail modèle en cours et qu’aucun message récent n’est arrivé. Cette maintenance ne bloque pas volontairement un autre écrivain : elle réessaie plus tard si SQLite est occupé. Au premier démarrage d’une ancienne base, THELAB crée une sauvegarde vérifiée sous `data/backups/before-sqlite-compaction-*`, reconstruit la base une seule fois et active le nettoyage incrémental. Les liens de recherche en mémoire sont vérifiés après reconstruction. Les sauvegardes sont conservées séparément ; supprimer un projet ne supprime pas ces copies historiques.
+
 ## Modèles et améliorations du harness
 
 Gemini 3.7 Flash est validé sur Vertex `eu`. Chaque agent possède désormais son propre modèle et niveau de réflexion, choisis uniquement par l’humain depuis sa carte. Un enfant hérite du choix de son parent à sa création. Un changement attend la fin du tour outil/modèle en cours ; les commandes continuent. Le choix global sert de défaut aux nouveaux projets et ne remplace pas les choix des équipes existantes. `data/inference.json` conserve ces défauts, prioritaires sur `.env`.

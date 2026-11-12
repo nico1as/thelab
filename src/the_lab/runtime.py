@@ -6,7 +6,7 @@ import shlex
 import time
 from contextlib import asynccontextmanager
 
-from . import agent_inference, discussions, files, message_context, workbench_tools
+from . import agent_inference, discussions, files, message_context, storage, workbench_tools
 from .assets import Assets, history_parts
 from .channels import can_read, pair_channel, participants
 from .communication import Communication, validate_tool_arguments
@@ -57,6 +57,8 @@ class Runtime:
         self.local_inference_lock = asyncio.Lock()
         self.local_busy = None
         self.monitor_errors = {}
+        self.last_activity = time.monotonic()
+        self.storage_maintenance = None
 
     def agent_settings(self, agent):
         a = self.store.get(agent, "agent", metadata_only=True) if isinstance(agent, str) else agent
@@ -249,6 +251,7 @@ class Runtime:
         attachments=None,
         request_id=None,
     ):
+        self.last_activity = time.monotonic()
         p = self.store.get(pid, "project")
         attachments = list(attachments or [])
         for ident in attachments:
@@ -383,6 +386,7 @@ class Runtime:
         return m
 
     def kick(self, aid):
+        self.last_activity = time.monotonic()
         if self.closing:
             return
         a = self.store.get(aid, "agent", metadata_only=True)
@@ -2602,8 +2606,25 @@ class Runtime:
                     if self.monitor_errors.get(pid) != str(exc):
                         log.exception("Cannot monitor project %s", pid)
                     self.monitor_errors[pid] = str(exc)
+            if tick % 30 == 0:
+                try:
+                    await self.maintain_storage()
+                    self.monitor_errors.pop('storage', None)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    if self.monitor_errors.get('storage') != str(exc):
+                        log.exception('Cannot reclaim SQLite storage')
+                    self.monitor_errors['storage'] = str(exc)
             tick += 1
             await asyncio.sleep(1)
+
+    async def maintain_storage(self):
+        if (self.closing or time.monotonic() - self.last_activity < 30
+                or any(not task.done() for task in self.tasks.values())
+                or self.inference_switch_task and not self.inference_switch_task.done()):
+            return
+        self.storage_maintenance = await asyncio.to_thread(storage.reclaim, self.root / 'control.sqlite')
 
     def project_disk_usage(self, pid):
         total = 0
