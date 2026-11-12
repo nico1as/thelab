@@ -31,3 +31,6 @@ For Ace updates also run `tests/acceptance/check_file_editor_browser.py`.
 
 The `../logo.svg` and `../logo-inverse.svg` wordmarks use Courier Prime Regular
 converted to vector paths, so they render consistently without loading a font.
+
+The direction mark combines the original dark square and pale green arrow, drawn
+as SVG geometry alongside the Courier Prime wordmark.

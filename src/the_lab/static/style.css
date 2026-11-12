@@ -440,7 +440,7 @@ main {
 
 .mobile-brand img {
     display: block;
-    width: 72px;
+    width: 88px;
     height: auto
 }
 
@@ -1656,7 +1656,7 @@ main {
 
     .mobile-brand {
         display: inline-flex !important;
-        flex: 0 0 72px
+        flex: 0 0 88px
     }
 
     .breadcrumbs {
