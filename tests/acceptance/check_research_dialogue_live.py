@@ -1,7 +1,7 @@
 """Opt-in, bounded real Gemini comparison of collaborative research instructions.
 
 Run from the repository root with PYTHONPATH=src. Example:
-  .venv/bin/python scripts/check_research_dialogue_live.py --run \
+  .venv/bin/python tests/acceptance/check_research_dialogue_live.py --run \
     --baseline /tmp/thelab-dialogue-baseline-model.py --compact
 
 The two variants use the saved/current SYSTEM text with identical CURRENT tool

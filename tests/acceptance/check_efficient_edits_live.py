@@ -1,6 +1,6 @@
 """Opt-in real Gemini file-edit probe, isolated from production projects.
 
-Run with .venv/bin/python scripts/check_efficient_edits_live.py --run.
+Run with .venv/bin/python tests/acceptance/check_efficient_edits_live.py --run.
 This tests native edit behavior, not end-to-end multi-agent efficiency.
 """
 

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="440" height="112" viewBox="0 0 440 112" role="img" aria-labelledby="title desc">
+  <title id="title">THELAB</title>
+  <desc id="desc">Two interlocking conversation frames beside the THELAB wordmark.</desc>
+  <rect width="440" height="112" rx="20" fill="#f4f5f0"/>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="4">
+    <path d="M29 30h43v32H49L36 73V62h-7Z" stroke="#1b2824"/>
+    <path d="M51 44h43v32H81v11L68 76H51Z" stroke="#57806c"/>
+  </g>
+  <text x="119" y="72" fill="#1b2824" font-family="Helvetica,Arial,sans-serif" font-size="49" font-weight="700" letter-spacing="-2">THELAB</text>
+</svg>

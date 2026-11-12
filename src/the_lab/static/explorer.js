@@ -36,7 +36,6 @@ const workspaceExplorer = {
         return work;
     },
     async refresh(pid = state.pid) {
-        if (labHost) return; // VS Code owns the workspace explorer.
         if (!pid || this.refreshing.has(pid) || !this.projects.has(pid)) return;
         this.refreshing.add(pid);
         try {

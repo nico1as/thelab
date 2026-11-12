@@ -1,7 +1,7 @@
 """Real, bounded provider + tool + handoff check. No generated shell commands are executed.
 
-python scripts/check_provider_live.py --provider gemini --model gemini-3.7-flash --region eu
-python scripts/check_provider_live.py --provider local --model qwen3-coder
+python tests/acceptance/check_provider_live.py --provider gemini --model gemini-3.7-flash --region eu
+python tests/acceptance/check_provider_live.py --provider local --model qwen3-coder
 """
 import argparse
 import asyncio

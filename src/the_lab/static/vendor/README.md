@@ -20,5 +20,5 @@ code retain their literal contents. Tables scroll within their message on narrow
 
 To update, download an explicit package release from its upstream registry, verify its
 archive integrity, replace the browser distribution and bundled fonts/license, update
-the manifest, and run `scripts/check_forum_browser.py` and the collaboration UI check.
-For Ace updates also run `scripts/check_file_editor_browser.py`.
+the manifest, and run `tests/acceptance/check_forum_browser.py` and the collaboration UI check.
+For Ace updates also run `tests/acceptance/check_file_editor_browser.py`.

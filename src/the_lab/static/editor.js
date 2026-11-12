@@ -29,7 +29,6 @@ const fileWorkbench = {
     },
     dirty(doc) { return !!doc?.session && doc.session.getValue() !== doc.content; },
     async open(path, proposed) {
-        if (labHost && proposed === undefined) return labHost.request('openFile', {pid: state.pid, path});
         const pid = state.pid, key = this.key(pid, path), request = ++this.request;
         let doc = this.documents.get(key);
         if (doc && proposed === undefined) {

@@ -1,6 +1,6 @@
 """Bounded autonomous Gemini/Docker acceptance, isolated from production projects.
 
-Opt in with .venv/bin/python scripts/check_harness_simplification_live.py --run.
+Opt in with .venv/bin/python tests/acceptance/check_harness_simplification_live.py --run.
 Real agent loops, routing, tools, sandbox commands and provider responses are used.
 An accounting wrapper serializes paid calls to reserve their estimated maximum cost;
 it never supplies model responses. This is not a model-concurrency benchmark.

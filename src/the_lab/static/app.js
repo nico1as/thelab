@@ -75,7 +75,6 @@ function toast(text) {
     toast.timer = setTimeout(() => $('#toast').classList.add('hidden'), 6500)
 }
 async function api(path, method = 'GET', body) {
-    if (labHost) return labHost.request('api', {path: '/api' + path, method, body});
     const r = await fetch('/api' + path, {
         method,
         headers: body ? {
@@ -166,7 +165,7 @@ async function selectProject(pid) {
     await refresh();
     if (selectionEpoch !== state.selectionEpoch || pid !== state.pid || state.data?.project.id !== pid) return;
     const eventPath = `/api/projects/${pid}/events?after=${state.data.event_cursor || 0}`;
-    state.stream = labHost ? labHost.events(eventPath) : new EventSource(eventPath);
+    state.stream = new EventSource(eventPath);
     state.stream.onopen = () => {
         if (selectionEpoch !== state.selectionEpoch) return;
         state.connected = true;
@@ -652,7 +651,6 @@ async function showConversation(before = null) {
 async function showFiles(memory = false) {
     if (!state.pid) return toast('Create a project first.');
     if (memory) return showMemory();
-    if (labHost) return labHost.request('openFolder', {pid: state.pid});
     workspaceExplorer.projects.add(state.pid);
     showDrawer('Workspace', workspaceExplorer.legend() + workspaceExplorer.tree(state.pid));
     state.explorerOpen = true;
@@ -1482,7 +1480,7 @@ document.addEventListener('submit', async e => {
         $('#connection').textContent = 'Connected';
         $('#connection-dot').classList.add('online');
         await projects();
-        const previous = labHost?.initialProject || localStorage.getItem('lab-project');
+        const previous = localStorage.getItem('lab-project');
         const p = state.projects.find(p => p.id === previous) || state.projects.at(-1);
         if (p) await selectProject(p.id)
     } catch (e) {

@@ -33,7 +33,7 @@ async def answer(r, aid, question):
 
 async def force_handoff(r, aid):
     # This diagnostic deliberately tests lossy handoffs of user-only notes.
-    # Real token-pressure/retention behavior is tested by check_context_memory_live.py.
+    # Token-pressure boundaries are covered by tests/test_context_window.py.
     a = r.store.get(aid)
     summary, usage = await r.model.summarize(a['history'], r.human_reference(a), r.mission_reference(a))
     r.account(a['project_id'], usage)

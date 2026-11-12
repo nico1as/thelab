@@ -107,6 +107,7 @@ async def main():
                     await page.locator('.file-tab.active [data-file-close]').click()
                     await expect(page.locator('#file-path')).to_have_text('README.md')
                     # Navigating to an agent private chat preserves the draft.
+                    await page.locator('.workbench-header [data-workbench="close"]').click()
                     await page.locator(f'#team [data-agent="{project["director"]}"]').click()
                     await expect(page.locator('#file-workbench')).not_to_be_visible()
                     await expect(page.locator('#message')).to_be_visible()
@@ -120,7 +121,8 @@ async def main():
                         await open_file(path)
                         await page.wait_for_function('(mode) => fileWorkbench.active.session.getMode().$id === "ace/mode/" + mode', arg=mode)
                     await page.set_viewport_size({'width': 390, 'height': 844})
-                    await page.locator('#file-workbench [data-action=files]').click()
+                    await page.locator('.workbench-header [data-workbench="close"]').click()
+                    await page.locator('.toolbar [data-action=files]').click()
                     await page.locator('#drawer [data-explorer-file="score.py"]').click()
                     await expect(page.locator('#file-editor')).to_be_visible()
                     assert not await page.locator('#drawer').evaluate('(d) => d.open')
