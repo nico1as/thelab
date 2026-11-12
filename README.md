@@ -52,6 +52,8 @@ cd thelab
 
 If both engines are installed, select one with `./scripts/setup.sh --engine podman` or `--engine docker`. For an existing `.env`, its configured socket always takes precedence.
 
+For a nonstandard local socket on first installation, use `LAB_DOCKER_HOST=unix:///absolute/path/engine.sock ./scripts/setup.sh`; that address is saved in the new `.env`.
+
 Setup installs the dependencies locked in `uv.lock`, creates a private `.env` and builds `the-lab-sandbox:local`. It **preserves existing `.env` and project data**, uses the container build cache on subsequent runs and makes no model calls. The first image build can take several minutes. It never copies your credentials or project data into the image.
 
 ### 3. Configure your model

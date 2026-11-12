@@ -97,4 +97,3 @@ Voir [les choix d’architecture](architecture.md) et [les validations effectué
 ## Échanges et attentes
 
 Les agents lisent le salon à leurs frontières de travail. Une attente reste réceptive aux informations générales et conserve sa dépendance. Les demandes adressées, réponses, fins de jobs et décisions humaines passent par des événements persistés, sans relance périodique du modèle. **Reply** et **Discussion** permettent de rejoindre les fils publics. Voir [le fonctionnement et les validations](event-collaboration.md).
-

@@ -18,6 +18,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def candidates(engine):
+    if os.environ.get('LAB_DOCKER_HOST'):
+        yield os.environ['LAB_DOCKER_HOST']
+        return
     if engine != 'podman':
         if os.environ.get('DOCKER_HOST'):
             yield os.environ['DOCKER_HOST']

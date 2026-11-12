@@ -130,7 +130,7 @@ def main():
             except Exception as exc:
                 raise RuntimeError('ADC could not be loaded. Run gcloud auth application-default login '
                                    'or set GOOGLE_APPLICATION_CREDENTIALS to an accessible ADC file.') from exc
-        check('Gemini project and ADC configuration (no token refresh or inference)', cloud)
+        check('Gemini project and ADC configuration (no inference)', cloud)
         print('INFO  Model access, region policy and quotas require Test connection in the UI; '
               'that check makes a small billed request.')
         if not settings.input_usd_per_million or not settings.output_usd_per_million:

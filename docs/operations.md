@@ -112,7 +112,7 @@ The sandbox build updates the image tag. Existing project containers still use t
 | Budget/context/storage waiting card | Inspect the specific limit in project/model settings. Token context capacity is separate from the cost budget. |
 | Database size stays large immediately after deletion | Reclamation runs in bounded batches during idle periods. Inspect `storage_maintenance` in `/api/health`; backups and local model weights occupy separate space. |
 
-`doctor.py` checks the checkout's effective configuration, including saved model defaults. It never refreshes credentials, performs model generation or changes project records. The optional sandbox test creates only its own uniquely named container and temporary directory.
+`doctor.py` checks the checkout's effective configuration, including saved model defaults. It makes no model-generation request and does not change project records. The optional sandbox test creates only its own uniquely named container and temporary directory.
 
 ## Removing an installation
 

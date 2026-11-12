@@ -1,4 +1,35 @@
-# Validation de la première tranche
+# Validation history
+
+## Fresh-clone installation — 2026-11-12
+
+Validated in a separate clone on Fedora Linux with rootless Podman and SELinux,
+using Python 3.13 for the fresh environment. No production project was used and
+no model-generation request was made.
+
+- `setup.sh`: installed the locked runtime dependencies, created `.env` with mode
+  0600, detected Podman rootless/SELinux, and built the sandbox from the Dockerfile
+  with real Debian/PyPI downloads. The host uses a custom Podman socket; the
+  `LAB_DOCKER_HOST` override was validated and persisted in the new configuration.
+- `doctor.py --sandbox --network`: real supervisor startup, shared host/container
+  file writes, temporary-file access, Python/pip and HTTPS to PyPI passed. A missing
+  Gemini project produced a clear failure; supplying the project and existing ADC
+  path passed the configuration check. Pricing remained explicitly unconfigured.
+- Repeated setup from outside the checkout preserved the exact `.env` contents and
+  a data-file sentinel, retained restrictive permissions and reused the image cache.
+- `start.sh --port <free-port>` launched the fresh controller from another working
+  directory. Health returned `ok`; the project list was empty. Chrome displayed
+  the English welcome page and new-project dialog with no JavaScript errors. The
+  test controller shut down and diagnostic containers were removed afterwards.
+- Regression: **309 passed, 15 deselected** (live/container suites excluded).
+  Ruff, shell syntax and local documentation links passed.
+
+Local evidence: `artifacts/install-validation-20261112/` (ignored by Git).
+This validates the installation path on the tested host, not every Linux
+configuration. Native Docker, local GPU downloads and paid Gemini connectivity
+were not rerun in this installation check. Existing production containers and
+the production controller were left running.
+
+## Original first-stage validation
 
 Vérifications effectuées le 24 septembre 2026, sur cette machine, avec Gemini 2.5 Pro / Vertex AI `europe-west4` et Podman rootless. Aucune réponse fournisseur, commande ou conversation de démonstration n’a été simulée.
 
