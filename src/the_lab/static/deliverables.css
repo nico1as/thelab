@@ -2,30 +2,30 @@
 .message:has(> .message-body > .message-assets) { max-width: 100%; }
 .message-body:has(> .message-assets) { flex: 1; }
 .message-assets { width: 100%; min-width: 0; }
-.message-assets .asset-card { border-color: #e1ddd5; box-shadow: 0 2px 8px #33302a07; }
-.asset-render { min-width: 0; background: #faf9f8; }
-.asset-inline-page { display: block; width: 100%; height: clamp(250px, 29vw, 430px); border: 0; background: #fff; }
+.message-assets .asset-card { border-color: var(--line); box-shadow: 0 2px 8px #17212b07; }
+.asset-render { min-width: 0; background: var(--surface); }
+.asset-inline-page { display: block; width: 100%; height: clamp(250px, 29vw, 430px); border: 0; background: var(--paper); }
 .asset-inline-page.asset-pdf { height: 430px; }
 .asset-expanded .asset-inline-page { height: 70vh; }
 .asset-expanded.asset-view-image img, .asset-expanded.asset-view-video video { max-height: 75vh; }
 .asset-caption button { padding: 2px 3px; font-size: 10px; }
-.asset-feedback { padding: 0 11px 9px; font-size: 10px; line-height: 1.6; color: #807b6f; overflow-wrap: anywhere; }
+.asset-feedback { padding: 0 11px 9px; font-size: 10px; line-height: 1.6; color: var(--muted); overflow-wrap: anywhere; }
 .asset-feedback:empty { display: none; }
 .asset-feedback button { text-decoration: underline; font-size: 10px; }
-.asset-loading { margin: 0; padding: 23px 13px; color: #777267; font-size: 11px; line-height: 1.7; }
-.asset-source { border-top: 1px solid #e4e1da; }
+.asset-loading { margin: 0; padding: 23px 13px; color: var(--muted); font-size: 11px; line-height: 1.7; }
+.asset-source { border-top: 1px solid var(--line); }
 .asset-source[hidden] { display: none; }
 .asset-gallery .asset-view-html, .asset-gallery .asset-view-code, .asset-gallery .asset-view-pdf { grid-column: 1 / -1; }
-.chat-code-window { min-width: 0; margin: 10px 0; border: 1px solid #e3e0d9; border-radius: 6px; overflow: hidden; background: #f7f7f5; }
+.chat-code-window { min-width: 0; margin: 10px 0; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: var(--surface); }
 .asset-card .chat-code-window { margin: 0; border: 0; border-radius: 0; }
-.chat-code-heading { display: flex; align-items: center; gap: 12px; padding: 9px 11px; background: #f2f0ed; border-bottom: 1px solid #e5e2db; color: #5f5b52; font: 11px/1.4 "SFMono-Regular", Consolas, monospace; }
+.chat-code-heading { display: flex; align-items: center; gap: 12px; padding: 9px 11px; background: var(--hover); border-bottom: 1px solid var(--line); color: var(--ink-soft); font: 11px/1.4 "SFMono-Regular", Consolas, monospace; }
 .chat-code-heading > span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.chat-code-heading small { font: 10px/1.4 Helvetica, Arial, sans-serif; color: #898375; white-space: nowrap; }
+.chat-code-heading small { font: 10px/1.4 Helvetica, Arial, sans-serif; color: var(--muted); white-space: nowrap; }
 .chat-code-heading button { padding: 0; font: 10px/1.4 Helvetica, Arial, sans-serif; }
-.chat-code-window pre, .message-text .chat-code-window pre { margin: 0; border: 0; border-radius: 0; padding: 12px 14px; overflow: auto; max-height: 350px; background: #fbfbfa; color: #37342d; font: 12px/1.65 "SFMono-Regular", Consolas, "Liberation Mono", monospace; white-space: pre; }
+.chat-code-window pre, .message-text .chat-code-window pre { margin: 0; border: 0; border-radius: 0; padding: 12px 14px; overflow: auto; max-height: 350px; background: var(--paper); color: var(--ink); font: 12px/1.65 "SFMono-Regular", Consolas, "Liberation Mono", monospace; white-space: pre; }
 .chat-code-window pre code, .message-text .chat-code-window pre code { padding: 0; color: inherit; background: none; font: inherit; }
-.chat-code-window .ace_comment { color: #857f72; font-style: italic; }
-.chat-code-window .ace_string { color: #59554d; }
+.chat-code-window .ace_comment { color: var(--muted); font-style: italic; }
+.chat-code-window .ace_string { color: var(--ink-soft); }
 .chat-code-window .ace_keyword, .chat-code-window .ace_storage { color: #8a4779; }
 .chat-code-window .ace_constant { color: #98642a; }
 .chat-code-window .ace_function, .chat-code-window .ace_support { color: #386a8b; }
