@@ -8,3 +8,6 @@ __pycache__/
 dist/
 artifacts/
 .DS_Store
+
+# Docker-only controller credentials (never part of the image or repository)
+.secrets/

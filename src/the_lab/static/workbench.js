@@ -55,7 +55,7 @@ const labWorkbench = {
     previewURL(value) {
         try {
             const url = new URL(value, location.origin);
-            return ['http:', 'https:'].includes(url.protocol) && url.origin !== location.origin && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) ? url.href : '';
+            return ['http:', 'https:'].includes(url.protocol) && url.origin !== location.origin && (['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) || url.hostname.endsWith('.localhost')) ? url.href : '';
         } catch { return ''; }
     }
 };

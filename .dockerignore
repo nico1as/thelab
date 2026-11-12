@@ -1,2 +1,11 @@
 *
+!Dockerfile
 !Dockerfile.sandbox
+!pyproject.toml
+!uv.lock
+!src/
+!src/**
+!scripts/
+!scripts/doctor.py
+**/__pycache__/
+**/*.pyc

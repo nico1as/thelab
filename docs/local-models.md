@@ -1,5 +1,7 @@
 # Local models
 
+For the Docker Compose installation on Windows/macOS, use an external compatible server on the host with `LAB_LOCAL_BASE_URL=http://host.docker.internal:18080/v1` and the actual model alias. The server must accept Docker connections. GPU passthrough is not enabled by the base Compose file; the managed CUDA downloader below is the native Linux path, not a macOS/Windows installer.
+
 Local inference is optional. Gemini-only installations do not require model downloads or a GPU. The bundled installer targets Linux x86-64 with an NVIDIA driver and CUDA-compatible hardware; it does not install a driver. Other platforms need a separately configured server compatible with the local adapter.
 
 ## Install one preset

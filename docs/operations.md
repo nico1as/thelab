@@ -1,8 +1,57 @@
 # Operating THELAB
 
-Start with the [fresh-clone instructions](../README.md). Commands below run from the repository root, as the same Linux user that owns the installation. Do not run THELAB with `sudo`.
+Start with the [fresh-clone instructions](../README.md). Run commands from the repository root. Use the section matching your installation; do not run a second controller against the same data.
 
-## What needs to be running?
+## Docker Compose (Windows, macOS and Linux)
+
+Start Docker Desktop or Docker Engine, then:
+
+```bash
+docker compose up -d thelab
+docker compose ps
+docker compose logs -f thelab
+```
+
+Open `http://127.0.0.1:8001`. Closing the browser does not stop work. Use the project's **Stop** control before shutting down if its commands must stop too: sandbox containers are created independently of Compose and can outlive the controller. `docker compose stop thelab` stops the controller; `docker compose up -d thelab` starts it again.
+
+Data lives in the Compose named volume, not the checkout. Moving the checkout under a different Compose project name selects a different volume. Keep the project name stable and never use two controllers with the same volume.
+
+### Backup, restore and update
+
+For a consistent backup, stop all project work in the UI, stop the controller, and copy its data out. These commands also work in PowerShell:
+
+```bash
+docker compose stop thelab
+docker compose cp thelab:/data ./thelab-data-backup
+```
+
+Use a new backup directory each time. Preserve `.env` and `.secrets` separately in protected storage. The data copy includes the database, workspaces and any local weights; it is not a snapshot of running processes. To restore into a new installation, build its images, run `docker compose create thelab`, then, with that controller stopped, copy the contents back with `docker compose cp ./thelab-data-backup/. thelab:/data`. Configure credentials on the destination, run the installation diagnostic, then start the controller. Machine-specific Python environments may need rebuilding.
+
+After backing up, update with:
+
+```bash
+git pull --ff-only
+docker compose --profile build build
+docker compose run --rm --no-deps thelab python scripts/doctor.py --sandbox --network
+docker compose up -d thelab
+```
+
+Existing worker containers retain their original sandbox image. Validate changes with a new project before replacing workers that contain running processes. Never delete the data volume during an update.
+
+### Troubleshooting and removal
+
+- Inspect `docker compose logs thelab` and rerun the diagnostic for startup or sandbox failures. Verify Docker Desktop uses Linux containers and permits the controller's engine socket mount.
+- Check `.secrets/application_default_credentials.json` for Gemini credentials. The controller sees `/secrets/...`, not the original path on Windows/macOS.
+- HTML previews need the separate loopback port `8002` and `*.localhost` resolution. Keep both ports free; see [installation settings](installation.md).
+- The base Compose deployment uses an external host inference server for local models. Host GPU access is not automatically configured inside the controller.
+
+To remove the installation, stop work and preserve backups first. Remove only its project containers (`labio-<project-id>`), then run `docker compose down`. That command retains the data volume; adding `--volumes` deliberately destroys it. Do not use broad engine cleanup commands. Stored backup copies and original Google Cloud credentials are not erased by removing THELAB.
+
+## Native Linux operation
+
+The remaining commands apply to the native Linux installation. Run them as the same user that owns the installation, without `sudo`.
+
+### What needs to be running?
 
 1. Docker Engine or the Podman API socket.
 2. The THELAB controller (`./scripts/start.sh`).
@@ -12,7 +61,7 @@ The controller creates a persistent container when a project first needs a comma
 
 A second controller must not use the same data directory. Keep the checkout and data at a stable path: existing containers bind absolute paths from the host.
 
-## Optional background service (systemd user)
+### Optional background service (systemd user)
 
 First complete setup, run the diagnostic and test foreground startup. Stop that foreground controller before starting the service.
 
@@ -48,7 +97,7 @@ Manage it with `systemctl --user stop thelab`, `start thelab` or `restart thelab
 
 By default this is a user-session service. To run it after logout and at boot, enable lingering for that user (`loginctl enable-linger "$USER"`, subject to your host's administrator policy). Docker must also be configured to start at boot, or Podman's user socket must be enabled. THELAB's installer does not alter system services or login policy.
 
-## Access from another computer
+### Access from another computer
 
 Keep the controller on loopback. On your laptop:
 
@@ -58,7 +107,7 @@ ssh -N -L 8001:127.0.0.1:8001 your-user@your-linux-host
 
 Open `http://127.0.0.1:8001` locally. Use an available local port if needed. The application has no user authentication or tenant isolation; do not expose port 8001 directly to the Internet or a shared network.
 
-## Backup and restore
+### Backup and restore
 
 For a consistent backup of **both database and files**:
 
@@ -80,7 +129,7 @@ To restore, keep the controller stopped, extract into a fresh installation, upda
 
 Storage migration backups in `data/backups/before-sqlite-compaction-*` cover the database only. They are verified before migration and never automatically deleted. They are not a replacement for the full backup above. Remove old backup directories manually only after deciding they are no longer needed; deleting a project does not erase it from those historic backups.
 
-## Updating
+### Updating
 
 Pause, stop and back up first. Then:
 
@@ -94,7 +143,7 @@ Start the controller using your chosen method. Setup keeps `.env`, installed loc
 
 The sandbox build updates the image tag. Existing project containers still use their original image. Prefer a new project to validate a changed image; replacing an old project's container stops its processes and should be done only after pausing it and preserving its files. Container removal must never include deletion of its bind-mounted workspace.
 
-## Troubleshooting
+### Troubleshooting
 
 | Symptom | Check / action |
 | --- | --- |
@@ -114,6 +163,6 @@ The sandbox build updates the image tag. Existing project containers still use t
 
 `doctor.py` checks the checkout's effective configuration, including saved model defaults. It makes no model-generation request and does not change project records. The optional sandbox test creates only its own uniquely named container and temporary directory.
 
-## Removing an installation
+### Removing an installation
 
 Pause projects and stop/disable the controller service first. Preserve any needed workspaces and backups. Remove only containers belonging to this installation's projects (container names start with `labio-<project-id>`); do not use broad `docker system prune` commands. After deciding what to retain, remove the checkout and its configured data directory. GPU model weights are under that data directory by default. ADC credentials belong to your Google Cloud setup and are not removed by THELAB.

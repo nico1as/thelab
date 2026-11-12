@@ -35,9 +35,9 @@ def local_url(value):
         address = ipaddress.ip_address(host)
         allowed = address.is_loopback or address.is_private
     except ValueError:
-        allowed = host == "localhost"
+        allowed = host in {"localhost", "host.docker.internal"}
     if not allowed:
-        raise ValueError("Local inference must use localhost or an explicit private LAN IP")
+        raise ValueError("Local inference must use localhost, host.docker.internal or an explicit private LAN IP")
     return value.rstrip("/")
 
 

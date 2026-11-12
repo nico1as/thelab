@@ -15,6 +15,8 @@ tests/            Automated regression tests
 scripts/          Installation, diagnostics, startup and optional local inference
 docs/             User, deployment and architecture documentation
 Dockerfile.sandbox
+Dockerfile        Containerized controller
+compose.yaml      Docker Desktop / Engine deployment
 pyproject.toml
 uv.lock
 ```

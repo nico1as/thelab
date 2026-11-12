@@ -24,39 +24,30 @@ THELAB brings a team of AI agents into one collaborative chat room. Give the tea
 
 ## Installation
 
-**Requirements:** a native Linux host, Git, [uv](https://docs.astral.sh/uv/getting-started/installation/), and a running Docker Engine or Podman API socket accessible to your user. Gemini requires a Vertex AI project and credentials; local models are optional and have separate hardware requirements.
+**Requirements:** Git and Docker Desktop on **Windows or macOS**, or Docker Engine with Compose on **Linux**. Use Linux containers in Docker Desktop. No separate Linux VM, host Python installation or frontend build is needed.
 
 ```bash
 git clone https://github.com/nico1as/thelab.git
 cd thelab
-./scripts/setup.sh
 ```
 
-Setup installs the locked Python dependencies, creates `.env` and builds the project sandbox image. Existing configuration and data are preserved.
-
-For Gemini, authenticate with `gcloud auth application-default login`, or set the path to your existing ADC file in `.env`. Configure your own project, permitted region and model:
-
-```dotenv
-LAB_PROVIDER=gemini
-LAB_GOOGLE_PROJECT=your-google-cloud-project
-LAB_GOOGLE_LOCATION=your-allowed-region
-LAB_MODEL=your-allowed-gemini-model-id
-```
-
-Then check the installation and start THELAB:
+Copy `.env.docker.example` to `.env` and configure your Vertex AI project, allowed region and Gemini model. Put your ADC file at `.secrets/application_default_credentials.json`, or configure an external local model instead. The [installation guide](docs/installation.md) includes exact macOS/Linux and PowerShell commands.
 
 ```bash
-.venv/bin/python scripts/doctor.py --sandbox --network
-./scripts/start.sh
+docker compose --profile build build
+docker compose run --rm --no-deps thelab python scripts/doctor.py --sandbox --network
+docker compose up -d thelab
 ```
 
-Open **http://127.0.0.1:8001**, test the model connection in settings, and create a project. Setup and diagnostics make no inference requests; the UI connection test uses the actual provider.
+Open **http://127.0.0.1:8001**, test the model connection in settings, and create a project. Setup and diagnostics make no inference requests; the UI connection test uses the actual provider. View logs with `docker compose logs -f thelab`.
 
-For Podman, SELinux, custom sockets, credentials and local-only setup, follow the **[installation guide](docs/installation.md)**.
+Docker Desktop manages its own internal Linux backend. There is no additional VM to create or administer. On Linux, the existing [native installation](docs/installation.md#native-linux-alternative) with `scripts/setup.sh` remains available.
 
 ## Deployment
 
-The web controller runs on your Linux host. Agent commands run in one persistent container per project, with project files bind-mounted from `data/projects/`. SQLite stores operational state; no separate database server or frontend build is required. A GPU is unnecessary when using Gemini.
+Docker runs the controller and creates one persistent execution container per project. A named Docker volume holds the database, files and memory; each execution container receives only its own project mounts. The browser interface and isolated previews are published on loopback ports 8001 and 8002. Gemini needs no GPU.
+
+Files remain accessible through the explorer. To copy a workspace to your machine, use `docker compose cp thelab:/data/projects/PROJECT_ID ./my-project`. See [Operations](docs/operations.md) for persistence, backup and shutdown behavior.
 
 THELAB is a single-operator application. It listens on loopback and has no multiuser authentication: use an SSH tunnel for remote access. Agents share their workspace and must coordinate edits; container isolation does not make arbitrary generated code trustworthy. Provider costs and project resource use remain your responsibility.
 

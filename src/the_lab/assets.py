@@ -228,7 +228,8 @@ class Assets:
                     return 404, [], b'Not captured in this artifact'
                 return 200, [('Content-Type', mime)], raw
 
-            self.previews[key] = Preview(source)
+            self.previews[key] = Preview(source, bind_host=self.runtime.s.preview_bind_host,
+                                       port=self.runtime.s.preview_port)
         return {'url': self.previews[key].url + quote(entry, safe='/'), 'immutable': True,
                 'notice': 'Saved static preview. Its captured local resources stay unchanged; server APIs and external network resources are unavailable.',
                 'warnings': item.get('bundle', {}).get('notices', [])}

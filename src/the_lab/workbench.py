@@ -212,7 +212,8 @@ class Workbench:
                                          "body": base64.b64encode(body).decode()})
                     return result["status"], result["headers"], base64.b64decode(result["body"])
 
-                preview = self.previews[run["id"]] = Preview(source)
+                preview = self.previews[run["id"]] = Preview(source, bind_host=self.runtime.s.preview_bind_host,
+                                       port=self.runtime.s.preview_port)
             result["preview_url"] = preview.url
             result["preview_notice"] = ("Live service; isolated browser origin. Bundle dependencies locally: external CDN "
                                         "resources are blocked. HTTP supported; WebSocket and streaming responses unavailable.")
@@ -397,7 +398,8 @@ class Workbench:
                 body = files.read_bytes(path.parent, path.name, 8_000_000, internal=True)
                 return 200, [("Content-Type", media_type)], body
 
-            self.previews[key] = Preview(source)
+            self.previews[key] = Preview(source, bind_host=self.runtime.s.preview_bind_host,
+                                       port=self.runtime.s.preview_port)
         return self.previews[key].url
 
     async def delete_project(self, pid):

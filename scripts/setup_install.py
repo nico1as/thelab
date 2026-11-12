@@ -84,7 +84,7 @@ def main():
         raise RuntimeError('Use a local Unix container socket in LAB_DOCKER_HOST; remote engines are unsupported.')
     print(f'Building {settings.sandbox_image} (first run downloads the base image and packages)…', flush=True)
     with closing(docker.DockerClient(base_url=settings.docker_host, timeout=600)) as client:
-        # .dockerignore excludes everything except the Dockerfile, including .env and data/.
+        # The build context excludes credentials, .env and runtime data.
         for event in client.api.build(path=str(ROOT), dockerfile='Dockerfile.sandbox',
                                       tag=settings.sandbox_image, rm=True, decode=True):
             if event.get('stream'):

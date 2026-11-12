@@ -138,7 +138,7 @@ def create_app(settings=None):
         response.headers["Referrer-Policy"] = "same-origin"
         response.headers.setdefault("Content-Security-Policy", (
             "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
-            "media-src 'self' blob:; frame-src 'self' http://127.0.0.1:*; connect-src 'self'; frame-ancestors 'none'"
+            "media-src 'self' blob:; frame-src 'self' http://127.0.0.1:* http://*.localhost:*; connect-src 'self'; frame-ancestors 'none'"
         ))
         return response
 

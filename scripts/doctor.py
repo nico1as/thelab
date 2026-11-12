@@ -89,7 +89,7 @@ def main():
             return False
 
     if sys.platform != 'linux':
-        print('FAIL  A native Linux host is required for host-visible supervisor sockets.')
+        print('FAIL  Run the controller on Linux; Windows/macOS use the Docker Compose installation.')
         return 1
     settings = Settings()
     saved = settings.data_dir / 'inference.json'

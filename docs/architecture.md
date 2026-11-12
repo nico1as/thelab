@@ -1,6 +1,6 @@
 # Architecture
 
-THELAB is a single-user Python controller with a browser interface, a local SQLite database and a persistent execution container for each project.
+THELAB is a single-user Python controller with a browser interface, a local SQLite database and a persistent execution container for each project. The controller runs either directly on Linux or in a Linux container managed by Docker Desktop/Engine on Windows, macOS or Linux.
 
 ```text
 Browser: chat · team · files · history
@@ -24,7 +24,7 @@ The harness provides tools and execution boundaries. It does not require an expe
 
 `execution.py` creates one container per project. `sandbox_daemon.py` supervises command processes, their PTYs, output and exit status. Commands get explicit working directories; shell-local `cd` and environment changes do not persist between invocations. Files and the project's Python environment do persist.
 
-Project files are bind-mounted, not periodically synchronized. Agents can edit the same workspace. Exact text edits and editor revision checks catch some conflicts; arbitrary concurrent shell writes are not transactionally merged. Agents must coordinate their changes.
+Project files are bind-mounted, not periodically synchronized. With Compose, the controller uses a named Docker volume and resolves its engine-side mount location through container inspection. Workers receive only their project/runtime subdirectories, not the whole volume. This keeps Unix sockets and safe file operations on the Linux filesystem managed by Docker, rather than on Windows/macOS shared folders. Agents can edit the same workspace. Exact text edits and editor revision checks catch some conflicts; arbitrary concurrent shell writes are not transactionally merged. Agents must coordinate their changes.
 
 Containers use the host user's identity, dropped capabilities, a read-only root filesystem and writable project/runtime mounts. Project commands have network access. Credentials and the container-engine socket are not mounted into project workspaces. These controls do not make the application a multi-tenant security boundary: the controller is trusted and controls the local engine.
 
@@ -46,7 +46,7 @@ Markdown notes remain editable project files. SQLite stores operational state an
 
 Static browser assets ship with the Python package. No Node.js build or external CDN is needed to use the application. The editor, Markdown parser, sanitizer and math renderer are vendored with their licenses and source manifests. HTTP APIs handle user actions; server-sent events carry updates.
 
-The file explorer, chat deliverables and decision graph use the same project records and files. The application has a loopback-only listener and origin/host checks, but no multiuser authentication. Remote use requires an SSH tunnel.
+The file explorer, chat deliverables and decision graph use the same project records and files. Native installations listen on loopback. Compose binds the server inside its container and publishes only loopback host ports. Both paths apply origin/host checks, but have no multiuser authentication. Compose previews share a published port while keeping separate random `*.localhost` hostnames and restrictive CSP policies for each preview. Remote use requires an SSH tunnel.
 
 ## Operational limits
 

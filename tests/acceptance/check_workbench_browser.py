@@ -5,6 +5,7 @@ seeded UI fixtures, not generated model responses. No model requests or host
 command approvals are sent; no production project is read or changed.
 """
 
+import argparse
 import asyncio
 import base64
 import json
@@ -21,14 +22,19 @@ from the_lab.api import create_app
 from the_lab.config import Settings
 
 
-async def main():
-    artifact = Path('artifacts/workbench-ui')
+async def main(shared_preview=False):
+    artifact = Path('artifacts/workbench-shared-preview-ui' if shared_preview else 'artifacts/workbench-ui')
     artifact.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='thelab-deliverables-ui-') as folder:
         host = Settings()
+        preview_port = 0
+        if shared_preview:
+            with socket.socket() as probe:
+                probe.bind(('127.0.0.1', 0))
+                preview_port = probe.getsockname()[1]
         app = create_app(Settings(_env_file=None, data_dir=Path(folder),
                                   docker_host=host.docker_host, sandbox_image=host.sandbox_image,
-                                  userns=host.userns, selinux=host.selinux))
+                                  userns=host.userns, selinux=host.selinux, preview_port=preview_port))
         runtime = app.state.runtime
         project = runtime.project('Motion design review', '')
         pid, director = project['id'], project['director']
@@ -197,4 +203,6 @@ async def main():
 
 
 if __name__ == '__main__':
-    asyncio.run(main())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--shared-preview', action='store_true', help='Test Docker-style preview origins')
+    asyncio.run(main(parser.parse_args().shared_preview))

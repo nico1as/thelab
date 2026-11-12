@@ -11,9 +11,23 @@ Examples using isolated application instances and temporary projects:
 ```bash
 uv run --locked --extra dev python tests/acceptance/check_file_editor_browser.py
 uv run --locked --extra dev python tests/acceptance/check_workbench_browser.py
+uv run --locked --extra dev python tests/acceptance/check_workbench_browser.py --shared-preview
 ```
 
 The first covers source editing, tabs, previews and conflicts. The second covers inline deliverables, history/graph and agent model controls. Other browser checks cover specific chat, memory and collaboration behaviors. Generated screenshots and reports go to `artifacts/`.
+
+`--shared-preview` verifies distinct `*.localhost` origins served on one port, as used by Compose.
+
+## Containerized installation
+
+Build the controller image, then run this check on a Linux developer host with the engine and Chrome available:
+
+```bash
+docker compose --profile build build
+uv run --locked --extra dev python tests/acceptance/check_docker_install.py
+```
+
+It creates an isolated controller, named volume and worker; verifies project mount isolation, SQLite/files and command reconnection after restart, command stop, and browser HTML rendering through a published port. It cleans its own containers and volume, uses no model calls and does not touch existing projects. `--image` selects another controller image tag. This checks the deployment mechanics, not Windows/macOS hardware compatibility; those platforms need their own fresh-clone acceptance.
 
 ## Real inference checks
 

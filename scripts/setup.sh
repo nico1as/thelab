@@ -8,7 +8,7 @@ if [[ "${1:-}" == --help ]]; then
     exit 0
 fi
 if [[ "$(uname -s)" != Linux ]]; then
-    echo 'THELAB currently requires a native Linux host. See README.md.' >&2
+    echo 'This script is for native Linux. On macOS/Windows use Docker Compose; see docs/installation.md.' >&2
     exit 1
 fi
 if ! command -v uv >/dev/null 2>&1; then

@@ -32,6 +32,9 @@ class Settings(BaseSettings):
     command_wait_seconds: float = Field(default=1, ge=0, le=10)
     job_output_bytes: int = Field(default=32_000_000, ge=65536, le=1_000_000_000)
     docker_host: str = "unix:///var/run/docker.sock"
+    containerized: bool = False
+    preview_bind_host: str = "127.0.0.1"
+    preview_port: int = Field(default=0, ge=0, le=65535)
     sandbox_image: str = "the-lab-sandbox:local"
     userns: str = ""
     selinux: bool = False

@@ -19,6 +19,7 @@ class Sandbox:
         self._client = None
         self.lock = threading.Lock()
         self.upgraded = set()
+        self._daemon_root = None
 
     @property
     def client(self):
@@ -28,6 +29,25 @@ class Sandbox:
 
     def control(self, pid):
         return self.root / "runtime" / pid
+
+    def mount_source(self, path):
+        """Translate controller paths into paths seen by the container engine.
+
+        Docker Desktop owns its Linux volume. Never guess a Windows/macOS path,
+        and never mount the whole controller volume into an agent container.
+        """
+        path = Path(path).resolve()
+        if not self.s.containerized:
+            return str(path)
+        if self._daemon_root is None:
+            controller = self.client.containers.get(socket.gethostname())
+            mounts = [m for m in controller.attrs.get('Mounts', [])
+                      if self.root.is_relative_to(Path(m['Destination'])) and m.get('Type') == 'volume']
+            if not mounts:
+                raise ValueError('Containerized THELAB requires a named volume at LAB_DATA_DIR')
+            mount = max(mounts, key=lambda m: len(Path(m['Destination']).parts))
+            self._daemon_root = Path(mount['Source']) / self.root.relative_to(mount['Destination'])
+        return str(self._daemon_root / path.relative_to(self.root))
 
     def rpc(self, pid, data):
         fd = os.open(self.control(pid), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -75,10 +95,10 @@ class Sandbox:
                 scratch = workspace / ".thelab" / "tmp"
                 scratch.mkdir(parents=True, exist_ok=True)
                 volumes = {
-                    str(workspace): {"bind": "/project", "mode": "rw" + suffix},
-                    str(control): {"bind": "/runtime", "mode": "rw" + suffix},
-                    str(program): {"bind": "/opt/lab-supervisor.py", "mode": "ro" + suffix},
-                    str(scratch): {"bind": "/tmp", "mode": "rw" + suffix},
+                    self.mount_source(workspace): {"bind": "/project", "mode": "rw" + suffix},
+                    self.mount_source(control): {"bind": "/runtime", "mode": "rw" + suffix},
+                    self.mount_source(program): {"bind": "/opt/lab-supervisor.py", "mode": "ro" + suffix},
+                    self.mount_source(scratch): {"bind": "/tmp", "mode": "rw" + suffix},
                 }
                 config = self.client.api.create_host_config(
                     binds=volumes,
