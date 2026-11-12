@@ -34,7 +34,7 @@ Project settings expose cost, storage, agent and command limits. Reaching a limi
 
 Select the model and thinking level on an agent card. Only the human changes model assignments; a new child inherits its parent's settings. Changes take effect at a safe boundary, preserving the agent's work. Global defaults apply to new projects, not to existing agents.
 
-Gemini agents can work alongside one local model type within a team. Local inference is serialized through the managed engine. There is no automatic switch to a cloud provider if a local request fails. See [Local models](local-models.md).
+Gemini, OpenAI and Claude agents can work alongside one local model type within a team. Connect providers in **Models & connections** in the left sidebar, then choose a model on each agent card. OpenAI and Claude currently use text/tools; native media support remains with Gemini. Local inference is serialized through the managed engine. There is no automatic switch to a cloud provider if a local request fails. See [Local models](local-models.md).
 
 ## Inspect and publish files
 

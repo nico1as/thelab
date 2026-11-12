@@ -20,10 +20,34 @@ DEFAULT_LOCAL_URL = f"http://127.0.0.1:{DEFAULT_LOCAL_PORT}/v1"
 
 PRESETS = [
     {
+        "id": "gemini-api-flash", "label": "Gemini 3.8 Flash · API key",
+        "thinking": ["auto", "low", "medium", "high"],
+        "description": "Google AI Studio · standard token estimate excludes promotional discounts and search fees.",
+        "settings": {"provider": "gemini_api", "model": "gemini-3.8-flash",
+                     "input_usd_per_million": 1.5, "output_usd_per_million": 7.5},
+        "pricing_source": "https://aistudio.google.com/docs/pricing#gemini-3.8-flash",
+    },
+    {
+        "id": "openai-gpt-5.4-mini", "label": "GPT-5.4 Mini · OpenAI",
+        "thinking": ["auto", "low", "medium", "high"],
+        "description": "OpenAI Responses · text and controller tools. Native media/search not yet enabled in this adapter.",
+        "settings": {"provider": "openai", "model": "gpt-5.4-mini",
+                     "input_usd_per_million": .75, "output_usd_per_million": 4.5},
+        "pricing_source": "https://developers.openai.com/api/docs/models/gpt-5.4-mini",
+    },
+    {
+        "id": "claude-sonnet", "label": "Claude Sonnet 5.5 · Anthropic",
+        "thinking": ["auto", "low", "medium", "high"],
+        "description": "Claude Messages · text and controller tools. Native media/search not yet enabled in this adapter.",
+        "settings": {"provider": "anthropic", "model": "claude-sonnet-5-5",
+                     "input_usd_per_million": 2, "output_usd_per_million": 10},
+        "pricing_source": "https://platform.claude.com/docs/en/models/overview",
+    },
+    {
         "id": "gemini-3.7-flash",
         "thinking": ["auto", "low", "medium", "high"],
         "label": "Gemini 3.7 Flash",
-        "description": "Cloud · verified on this project in EU",
+        "description": "Vertex AI · EU preset. Availability depends on your Google Cloud project.",
         "settings": {
             "provider": "gemini",
             "model": "gemini-3.7-flash",

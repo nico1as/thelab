@@ -14,7 +14,7 @@ Browser: chat · team · files · history
 
 ## Controller and model boundary
 
-`runtime.py` coordinates agents, messages, tool execution, limits and recovery. `model.py` and `local_model.py` implement provider adapters; `agent_inference.py` preserves model-specific assignments and handoffs. Model responses are validated before their proposed tools execute. Public speech, progress updates and observed tool results remain distinguishable.
+`runtime.py` coordinates agents, messages, tool execution, limits and recovery. `providers.py` selects the Gemini (`model.py`), local (`local_model.py`) and OpenAI/Claude (`remote_model.py`) adapters; `provider_loop.py` shares bounded tool validation and recovery for the latter three; `agent_inference.py` preserves model-specific assignments and handoffs. Model responses are validated before their proposed tools execute. Public speech, progress updates and observed tool results remain distinguishable.
 
 Agents have their own missions and context. A parent can delegate to a child, and children can delegate further. Message delivery and consumption are persisted so collaboration can continue after restart. Events, rather than repeated model polling, notify agents of relevant replies and completed commands. Lifecycle states, human pauses and explicit routing determine whether work resumes.
 
@@ -53,3 +53,5 @@ The file explorer, chat deliverables and decision graph use the same project rec
 Cost accounting uses configured prices and reported usage, not provider billing settlement. Context capacity is independent of the total token or spending budget. Disk usage is checked periodically. Local inference has one managed resident model and serialized requests, not a distributed GPU scheduler.
 
 The controller is a single process for one local installation; running two controllers against the same data directory is unsupported. Durable state preserves work, but does not guarantee arbitrary long-running jobs survive host or container failure. See [Operations](operations.md) for shutdown, backup and recovery procedures.
+
+Public defaults live in `inference.json`; `credentials.py` loads controller-only API keys and ADC independently. `connections.py` exposes first-run setup without returning secrets. OpenAI replays native Responses output including encrypted reasoning state; Claude replays its original Messages content and thinking signatures. These opaque provider states are not chat messages and are excluded from portable handoff summaries. Changing provider uses the existing durable text handoff.

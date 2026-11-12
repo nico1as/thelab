@@ -562,7 +562,7 @@ class Gemini:
             )
             if result.total_tokens is None:
                 raise ValueError("No token count")
-            count, method = result.total_tokens, 'Vertex countTokens (system, tools, history)'
+            count, method = result.total_tokens, 'Gemini countTokens (system, tools, history)'
         except (errors.APIError, httpx.HTTPError, ValueError) as exc:
             if any(part.inline_data for turn in contents for part in turn.parts or []):
                 raise ModelResponseError(
@@ -579,6 +579,12 @@ class Gemini:
     @property
     def client(self):
         if self._client is None:
+            if self.s.provider == 'gemini_api':
+                from .credentials import api_key
+                self._client = genai.Client(api_key=api_key(self.s), vertexai=False,
+                    http_options=types.HttpOptions(timeout=120_000,
+                        retry_options=types.HttpRetryOptions(attempts=3)))
+                return self._client
             scopes = ["https://www.googleapis.com/auth/cloud-platform"]
             if self.s.credentials_file:
                 credentials, _ = google.auth.load_credentials_from_file(

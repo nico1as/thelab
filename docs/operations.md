@@ -166,3 +166,7 @@ The sandbox build updates the image tag. Existing project containers still use t
 ### Removing an installation
 
 Pause projects and stop/disable the controller service first. Preserve any needed workspaces and backups. Remove only containers belonging to this installation's projects (container names start with `labio-<project-id>`); do not use broad `docker system prune` commands. After deciding what to retain, remove the checkout and its configured data directory. GPU model weights are under that data directory by default. ADC credentials belong to your Google Cloud setup and are not removed by THELAB.
+
+### Model settings and credentials
+
+The UI stores public defaults in `data/inference.json` and private credentials in `data/credentials/` (both under `/data` in Compose). Include both in a protected backup when moving an installation. These files are not mounted into agent containers or tracked by Git. UI credentials override matching environment credentials. Existing `.secrets` mounts and `.env` values remain supported, but a fresh installation needs neither for cloud setup. Deleting a project does not delete workspace-wide provider connections.

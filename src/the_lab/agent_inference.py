@@ -27,7 +27,7 @@ def configured(defaults, values):
     settings = defaults.reconfigured(values)
     if settings.provider == "local":
         local_url(settings.local_base_url)
-    else:
+    elif settings.provider in {'gemini', 'gemini_api'}:
         thinking_config(settings)
     return settings
 
@@ -69,8 +69,8 @@ def summary_chunks(history, max_bytes):
     for turn in history:
         # Provider signatures and internal thought parts are not portable evidence.
         clean = {"role": turn.get("role"), "parts": [
-            {key: value for key, value in part.items() if key != "thought_signature"}
-            for part in turn.get("parts", []) if not part.get("thought")
+            {key: value for key, value in part.items() if key not in {"thought_signature", "_provider_state"}}
+            for part in turn.get("parts", []) if not part.get("thought") and '_provider_state' not in part
         ]}
         encoded = json.dumps(clean, ensure_ascii=True).encode("ascii")
         for offset in range(0, len(encoded), max_bytes):

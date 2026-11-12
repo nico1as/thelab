@@ -15,11 +15,13 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import discussions, files
 from .assets import capability, install_assets
-from .config import Settings
+from .connections import install_connections
+from .connections import status as connection_status
 from .history import install_history
 from .inference_catalog import LocalServer
-from .local_model import LocalModel
-from .model import Gemini, thinking_config
+from .inference_settings import InferenceSettings, load_configuration
+from .model import thinking_config
+from .providers import make_provider
 from .runtime import Runtime
 from .workbench_api import install_workbench
 
@@ -73,21 +75,6 @@ class AgentAction(BaseModel):
     instruction: str = Field(default="", max_length=10000)
 
 
-class InferenceSettings(BaseModel):
-    provider: Literal["gemini", "local"]
-    model: str = Field(min_length=1, max_length=120)
-    thinking_level: Literal["auto", "low", "medium", "high"] = "auto"
-    google_location: str = Field(min_length=1, max_length=60)
-    local_base_url: str = Field(min_length=1, max_length=300)
-    local_model: str = Field(min_length=1, max_length=120)
-    local_context_chars: int = Field(default=48000, ge=8000, le=1_000_000)
-    local_context_tokens: int = Field(default=32768, ge=4096, le=1_000_000)
-    context_window_tokens: int = Field(default=131072, ge=8192, le=2_000_000)
-    local_thinking: bool = False
-    local_output_tokens: int = Field(ge=512, le=32768)
-    job_output_bytes: int = Field(ge=65536, le=1_000_000_000)
-    input_usd_per_million: float = Field(ge=0, allow_inf_nan=False)
-    output_usd_per_million: float = Field(ge=0, allow_inf_nan=False)
 
 
 class ModelSelection(BaseModel):
@@ -96,12 +83,7 @@ class ModelSelection(BaseModel):
 
 
 def create_app(settings=None):
-    if settings is None:
-        settings = Settings()
-        config_path = settings.data_dir / "inference.json"
-        if config_path.exists():
-            saved = InferenceSettings.model_validate_json(config_path.read_text())
-            settings = settings.reconfigured(saved.model_dump())
+    settings = load_configuration() if settings is None else settings
     runtime = Runtime(settings)
     local_server = LocalServer(runtime.root, settings.local_server_port)
     runtime.local_server = local_server
@@ -155,7 +137,8 @@ def create_app(settings=None):
         settings = runtime.s
         return {
             "status": "degraded" if runtime.monitor_errors else "ok",
-            "harness_version": "2026-11-12-incremental-storage",
+            "setup_required": connection_status(settings)['setup_required'],
+            "harness_version": "2026-11-12-model-connections",
             "storage_maintenance": runtime.storage_maintenance,
             "monitor_errors": runtime.monitor_errors,
             "token_context": True,
@@ -208,20 +191,24 @@ def create_app(settings=None):
     async def check_inference(body: InferenceSettings):
         if not runtime.inference_gate.is_set() or any(not t.done() for t in runtime.tasks.values()):
             raise HTTPException(409, "Pause working agents before testing another model")
-        candidate = runtime.s.reconfigured(body.model_dump())
-        provider = LocalModel(candidate) if candidate.provider == "local" else Gemini(candidate)
+        candidate = runtime.s.reconfigured(body.model_dump(exclude_unset=True))
+        provider = make_provider(candidate)
         try:
             if candidate.provider == "local":
                 result = await local_probe(candidate, provider)
                 answer = result.get("choices", [{}])[0].get("message", {}).get("content")
                 usage = result.get("usage", {})
-            else:
+            elif candidate.provider in {"gemini", "gemini_api"}:
                 result = await provider.client.aio.models.generate_content(
                     model=candidate.model, contents="Reply only OK.",
                     config=types.GenerateContentConfig(max_output_tokens=256,
                         automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True)))
                 answer = result.text
                 usage = result.usage_metadata.model_dump(exclude_none=True) if result.usage_metadata else {}
+            else:
+                result = await provider.request([{"role": "user", "content": "Reply only OK."}], limit=2048)
+                answer = result.get("choices", [{}])[0].get("message", {}).get("content")
+                usage = result.get("usage", {})
             if not answer or not answer.strip():
                 raise ValueError("The model responded without usable text")
             return {"ok": True, "model": candidate.active_model, "usage": usage,
@@ -238,8 +225,9 @@ def create_app(settings=None):
         return await apply_inference(body)
 
     async def apply_inference(body):
-        updated = runtime.s.reconfigured(body.model_dump())
-        if updated.provider == "gemini":
+        updated = runtime.s.reconfigured(body.model_dump(exclude_unset=True))
+        body = InferenceSettings.model_validate(updated.model_dump())
+        if updated.provider in {"gemini", "gemini_api"}:
             thinking_config(updated)  # Validate before altering settings or starting a provider.
         managed = (updated.provider == "local" and updated.local_base_url.rstrip("/") == local_server.base_url
                    and updated.local_model in local_server.installed())
@@ -249,7 +237,7 @@ def create_app(settings=None):
             if any(not t.done() and aid not in runtime.inference_waiters
                    for aid, t in runtime.tasks.items()):
                 raise HTTPException(409, "An agent started working; pause it before switching models")
-        provider = LocalModel(updated) if updated.provider == "local" else Gemini(updated)
+        provider = make_provider(updated)
         if managed:
             try:
                 local_server.log_offset = (local_server.root / 'server.log').stat().st_size
@@ -733,4 +721,5 @@ def create_app(settings=None):
     async def index():
         return FileResponse(static / "index.html")
 
+    install_connections(app, runtime, apply_inference)
     return app

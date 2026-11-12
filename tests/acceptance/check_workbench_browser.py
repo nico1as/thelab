@@ -96,6 +96,9 @@ async def main(shared_preview=False):
                 origin = f'http://127.0.0.1:{sock.getsockname()[1]}'
                 await page.goto(origin)
                 await expect(page.locator('#project-name')).to_have_text('Motion design review')
+                # This fixture deliberately has no cloud credentials.
+                if await page.locator('#connections-dialog').is_visible():
+                    await page.locator('#connections-dialog [data-close]').click()
                 await expect(page.locator('[data-workbench="terminal"], [data-file-run]')).to_have_count(0)
                 html_card = page.locator(f'#messages [data-asset-id="{assets["index.html"]["id"]}"]')
                 await html_card.scroll_into_view_if_needed()

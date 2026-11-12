@@ -93,7 +93,7 @@ def main():
                 raise RuntimeError(event['error'])
         client.images.get(settings.sandbox_image)
     print('\nInstallation ready. Next:\n'
-          '  1. Edit .env: cloud project/region/model and credentials, or local inference.\n'
+          '  1. Start the controller, then configure Models & connections in the browser.\n'
           '  2. .venv/bin/python scripts/doctor.py --sandbox\n'
           '  3. ./scripts/start.sh\n'
           'Open http://127.0.0.1:8001. No model call has been made.')

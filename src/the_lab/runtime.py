@@ -14,9 +14,9 @@ from .context_window import ContextCapacityError, complete_suffix
 from .evidence import check_state, fingerprints
 from .execution import Sandbox
 from .explorer import Explorer
-from .local_model import LocalModel
 from .memory import Memory
-from .model import TOOLS, Gemini, ModelResponseError, transient_provider_error
+from .model import TOOLS, ModelResponseError, transient_provider_error
+from .providers import make_provider
 from .resources import Resources
 from .store import Store, uid
 from .workbench import Workbench
@@ -38,7 +38,7 @@ class Runtime:
         self.memory = Memory(self.store, self.root)
         self.resources = Resources(self.store, self.root)
         self.explorer = Explorer(self.store, self.root, self.resources)
-        self.model = LocalModel(settings) if settings.provider == "local" else Gemini(settings)
+        self.model = make_provider(settings)
         self.sandbox = Sandbox(settings)
         self.assets = Assets(self)
         self.workbench = Workbench(self)
@@ -71,7 +71,7 @@ class Runtime:
         settings = self.agent_settings(aid)
         key = agent_inference.cache_key(settings)
         if key not in self.providers:
-            self.providers[key] = LocalModel(settings) if settings.provider == "local" else Gemini(settings)
+            self.providers[key] = make_provider(settings)
         return self.providers[key]
 
     def set_agent_inference(self, aid, updates):
@@ -787,7 +787,7 @@ class Runtime:
                     "cpus": self.s.cpus, "memory_mb": self.s.memory_mb,
                     "job_output_limit_bytes": self.s.job_output_bytes,
                     "inference": settings.provider, "model": settings.active_model,
-                    "web_search": settings.provider != "local",
+                    "web_search": settings.provider in {"gemini", "gemini_api"},
                     "model_selection": "The human selects models. Children inherit your model at creation.",
                 },
                 "team": [

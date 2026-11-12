@@ -18,6 +18,7 @@
   <script src="/static/explorer_actions.js" defer></script>
   <script src="/static/attachments.js" defer></script>
   <script src="/static/history.js" defer></script>
+  <script src="/static/connections.js" defer></script>
   <script src="/static/app.js" defer></script>
 </head>
 <body>
@@ -28,7 +29,7 @@
     <button class="new-project" data-action="new-project"><span>＋</span> New project</button>
     <div class="nav-caption project-caption">PROJECTS <span id="project-count">0</span></div>
     <nav id="projects" aria-label="Projects"></nav>
-    <div class="nav-bottom"><div class="connection"><span id="connection-dot" class="dot"></span><span id="connection">Connecting…</span></div><div class="profile"><span class="avatar human-avatar">Y</span><div><strong>You</strong><small>Team member · final say</small></div></div></div>
+    <div class="nav-bottom"><button id="open-connections" class="quiet">Models &amp; connections</button><div class="connection"><span id="connection-dot" class="dot"></span><span id="connection">Connecting…</span></div><div class="profile"><span class="avatar human-avatar">Y</span><div><strong>You</strong><small>Team member · final say</small></div></div></div>
   </aside>
   <main>
     <header class="topbar"><div class="breadcrumbs"><button class="mobile-menu icon-button" data-action="projects" aria-label="Projects and team">☰</button><a class="mobile-brand" href="/" aria-label="THELAB home"><img src="/static/logo.svg" width="492" height="128" alt="THELAB"></a><span id="project-name">Your workspace</span><span class="crumb-slash">/</span><span id="channel-name">Shared room</span></div><div class="header-actions"><span id="project-status" class="status-pill">Ready to start</span><button class="icon-button" data-action="settings" aria-label="Project settings">⚙</button></div></header>
@@ -83,24 +84,48 @@
 <p id="local-server-status" class="muted" role="status"></p>
 <form id="inference-form">
 <details id="inference-advanced"><summary>Advanced · model ID, endpoint and limits</summary>
-<label>Inference provider<select name="provider"><option value="gemini">Gemini · Vertex AI</option><option value="local">Local · llama.cpp / compatible server</option></select></label>
-<label>Gemini thinking<select name="thinking_level"><option value="auto">Auto</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label>
-<label>Gemini model<input name="model" required maxlength="120"></label>
+<label>Inference provider<select name="provider"><option value="gemini_api">Gemini · API key</option><option value="openai">OpenAI</option><option value="anthropic">Claude · Anthropic</option><option value="gemini">Gemini · Vertex AI</option><option value="local">Local · compatible server</option></select></label>
+<label>Cloud thinking<select name="thinking_level"><option value="auto">Auto</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label>
+<label>Cloud model<input name="model" required maxlength="120"></label>
+<label>Vertex project<input name="google_project" maxlength="120"></label>
 <label>Vertex region<input name="google_location" required maxlength="60"></label>
 <label>Local server URL<input name="local_base_url" type="url" required></label>
 <label>Local model alias<input name="local_model" required maxlength="120"></label>
 <label>Local context window · tokens<input name="local_context_tokens" type="number" min="4096" max="1000000" required></label>
 <label>Cloud context budget · tokens<input name="context_window_tokens" type="number" min="8192" max="2000000" required></label>
+<label>Cloud response limit · tokens<input name="model_output_tokens" type="number" min="1024" max="65536" required></label>
 <label>Local thinking<select name="local_thinking"><option value="false">Off · faster responses</option><option value="true">On · supported Qwen models</option></select></label>
 <label>Local response limit · tokens<input name="local_output_tokens" type="number" min="512" max="32768" required></label>
 <label>Output limit per command · MB<input name="job_output_mb" type="number" min="0.066" max="1000" step="0.001" required></label>
-<label>Gemini input · USD / million tokens<input name="input_usd_per_million" type="number" min="0" step="0.001" required></label>
-<label>Gemini output · USD / million tokens<input name="output_usd_per_million" type="number" min="0" step="0.001" required></label>
+<label>Cloud input · USD / million tokens<input name="input_usd_per_million" type="number" min="0" step="0.001" required></label>
+<label>Cloud output · USD / million tokens<input name="output_usd_per_million" type="number" min="0" step="0.001" required></label>
 </details>
 <p class="muted">Installed presets start the local server automatically when saved. One model is loaded at a time. Custom IDs and endpoints remain editable; provider access must be checked. There is no cloud fallback. Sandbox network access is unchanged. The command output limit stops an excessive producer and retains its captured log.</p>
-<button id="inference-check" type="button" class="quiet">Test connection · small API charge for Gemini</button>
+<button id="inference-check" type="button" class="quiet">Test connection · small API charge for cloud models</button>
 <button class="primary" type="submit">Save defaults &amp; execution settings</button>
 <p id="inference-result" class="notice" role="status"></p>
 </form></details><div class="settings-actions"><button class="quiet" data-action="pause-project">Ⅱ Pause project</button><button class="quiet" data-action="resume-project">↗ Resume project</button></div><div class="disk-location"><span class="eyebrow">PROJECT FOLDER</span><code id="project-path"></code></div><button class="danger-link" data-action="delete-project">Delete project and files…</button></dialog>
 <dialog id="drawer" class="drawer"><div class="drawer-top"><div><span class="eyebrow" id="drawer-eyebrow">IN THIS PROJECT</span><h2 id="drawer-title">Files</h2></div><button class="icon-button" data-close aria-label="Close panel">×</button></div><div id="drawer-content"></div></dialog>
+<dialog id="connections-dialog" class="dialog connections-dialog" aria-labelledby="connections-title">
+<form id="connections-form">
+<div class="dialog-top"><span class="eyebrow">WORKSPACE CONNECTIONS</span><button type="button" class="icon-button" data-close aria-label="Close connections">×</button></div>
+<h2 id="connections-title">Connect a model.</h2>
+<p class="muted">Choose a provider and a default model for new projects. Existing agents keep their selection.</p>
+<label>Provider<select id="connection-provider"><option value="gemini_api">Gemini · API key</option><option value="openai">OpenAI</option><option value="anthropic">Claude · Anthropic</option><option value="gemini">Gemini · Vertex AI</option><option value="local">Local · compatible server</option></select></label>
+<p id="connection-saved" class="muted"></p>
+<div id="connection-key-fields"><label>API key<input id="connection-key" type="password" autocomplete="new-password" spellcheck="false" maxlength="8192" placeholder="Paste your provider API key"></label></div>
+<div id="connection-vertex-fields" hidden>
+<label>Google credentials · ADC JSON<input id="connection-adc" type="file" accept="application/json,.json"></label>
+<p class="muted">Choose an existing ADC file, or keep the credentials already configured on this controller.</p>
+<label>Google Cloud project<input id="connection-project" maxlength="120" placeholder="your-project-id"></label>
+<label>Vertex region<input id="connection-region" value="eu" maxlength="60"></label>
+</div>
+<div id="connection-local-fields" hidden><label>Local server URL<input id="connection-url" type="url" placeholder="http://127.0.0.1:18080/v1"></label><p class="muted">In Docker Desktop, use host.docker.internal to reach a model server running on your machine.</p></div>
+<label>Model<input id="connection-model" list="connection-models" maxlength="120" required spellcheck="false"></label>
+<datalist id="connection-models"></datalist>
+<p id="connection-capabilities" class="muted"></p>
+<details><summary>Defaults &amp; storage</summary><p class="muted">Thinking starts on Auto. Listed models include estimated token prices; custom models need their prices set in execution settings before cost limits can be enforced. Model access depends on your account.</p><p class="muted">Settings and credentials are saved separately on the controller. Keys are never included in agent workspaces or returned by this screen. Leave the key empty to keep an existing connection. Pause working agents before changing connections.</p></details>
+<p id="connection-result" class="notice" role="status" aria-live="polite"></p>
+<div class="settings-actions"><button id="connection-save" class="primary" type="submit">Save connection</button><button id="connection-test" type="button" class="quiet">Save &amp; test · small API charge</button></div>
+</form></dialog>
 </body></html>

@@ -52,8 +52,8 @@ def capability(asset, settings):
     mime = asset['mime_type']
     if mime.startswith('text/') or mime in {'application/json', 'application/xml'}:
         return {'supported': True, 'mode': 'text', 'notice': 'Text can be read from the shared workspace.'}
-    if settings.provider != 'gemini':
-        return {'supported': False, 'mode': 'file', 'notice': 'This local adapter accepts text only. The file is available; its visual/audio/video content has not been analyzed.'}
+    if settings.provider not in {'gemini', 'gemini_api'}:
+        return {'supported': False, 'mode': 'file', 'notice': 'This adapter currently accepts text only. The file is available; its visual/audio/video content has not been analyzed.'}
     if not settings.model.startswith(('gemini-2.5', 'gemini-3')):
         return {'supported': False, 'mode': 'file', 'notice': 'Native media capabilities for this custom model are not declared. The original file is preserved.'}
     if mime not in NATIVE_MEDIA:
@@ -276,6 +276,8 @@ def hydrate(history, settings):
     for turn in history:
         parts = []
         for part in turn.get('parts', []):
+            if '_provider_state' in part:
+                continue
             reference = part.get('_asset')
             parts.append(types.Part.model_validate({k: v for k, v in part.items() if k != '_asset'}))
             if not reference:

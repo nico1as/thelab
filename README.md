@@ -22,27 +22,38 @@ THELAB brings a team of AI agents into one collaborative chat room. Give the tea
 - **Parallel agent teams.** Agents create subagents, coordinate tasks and share the same files. You can pause, resume or close their work.
 - **Real code execution.** Persistent project containers provide a terminal, Python environment, network access and command logs.
 - **Persistent project memory.** Conversations, editable notes, files and execution history survive controller restarts.
-- **Mixed models.** Choose Gemini or a supported local model per agent, including its thinking settings. Children inherit their parent's selection.
+- **Mixed models.** Choose Gemini, OpenAI, Claude or a supported local model per agent, including its thinking settings. Children inherit their parent's selection.
 - **Visible results.** Explore code, trace recorded actions in the decision graph and view images, audio, video and self-contained HTML directly in chat.
 
 ## Installation
 
-**Requirements:** Git and Docker Desktop on **Windows or macOS**, or Docker Engine with Compose on **Linux**. Use Linux containers in Docker Desktop. No separate Linux VM, host Python installation or frontend build is needed.
+**Requirements:** Git and Docker Desktop on **Windows or macOS**, or Docker Engine with Compose **2.24+** on **Linux**. Use Linux containers in Docker Desktop. No separate Linux VM, host Python installation or frontend build is needed.
 
 ```bash
 git clone https://github.com/nico1as/thelab.git
 cd thelab
 ```
 
-Copy `.env.docker.example` to `.env` and configure your Vertex AI project, allowed region and Gemini model. Put your ADC file at `.secrets/application_default_credentials.json`, or configure an external local model instead. The [installation guide](docs/installation.md) includes exact macOS/Linux and PowerShell commands.
+Build and start — no `.env` file or host Python installation required:
 
 ```bash
 docker compose --profile build build
-docker compose run --rm --no-deps thelab python scripts/doctor.py --sandbox --network
 docker compose up -d thelab
 ```
 
-Open **http://127.0.0.1:8001**, test the model connection in settings, and create a project. Setup and diagnostics make no inference requests; the UI connection test uses the actual provider. View logs with `docker compose logs -f thelab`.
+Open **http://127.0.0.1:8001**. In **Models & connections**, choose Gemini, OpenAI or Claude and enter your API key. Alternatively, upload Google ADC for Vertex AI or connect a local model server. Select a model, **Save & test**, then create a project.
+
+Model, thinking, context and estimated pricing defaults are supplied by THELAB and remain editable in the UI. Credentials stay on the controller, outside agent workspaces. Saving a cloud connection makes no inference request; **Save & test** makes a small billable request. Existing Vertex `.env` configurations continue to work.
+
+OpenAI and Claude adapters currently support text and THELAB tools; native media analysis and grounded search are available through Gemini. See [provider setup and limitations](docs/installation.md#models--connections).
+
+For a container/network diagnostic without model generation:
+
+```bash
+docker compose run --rm --no-deps thelab python scripts/doctor.py --sandbox --network
+```
+
+View controller logs with `docker compose logs -f thelab`.
 
 Docker Desktop manages its own internal Linux backend. There is no additional VM to create or administer. On Linux, the existing [native installation](docs/installation.md#native-linux-alternative) with `scripts/setup.sh` remains available.
 
@@ -58,7 +69,7 @@ THELAB is a single-operator application. It listens on loopback and has no multi
 
 | Guide | Contents |
 | --- | --- |
-| [Installation](docs/installation.md) | Prerequisites, Docker/Podman, Gemini credentials and first launch |
+| [Installation](docs/installation.md) | Prerequisites, Docker/Podman, provider connections and first launch |
 | [Using THELAB](docs/usage.md) | Chat, agents, files, attachments and project controls |
 | [Local models](docs/local-models.md) | Optional model installation, selection and GPU operation |
 | [Memory](docs/memory.md) | Shared notes, agent notebooks, history and context compression |

@@ -1,7 +1,7 @@
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field
+from pydantic import AliasChoices, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from .inference_catalog import DEFAULT_LOCAL_PORT, DEFAULT_LOCAL_URL
@@ -15,7 +15,13 @@ class Settings(BaseSettings):
     credentials_file: Path | None = Field(
         default=None, validation_alias="GOOGLE_APPLICATION_CREDENTIALS"
     )
-    provider: Literal["gemini", "local"] = "gemini"
+    provider: Literal["gemini", "gemini_api", "openai", "anthropic", "local"] = "gemini"
+    gemini_api_key: SecretStr | None = Field(default=None, exclude=True, repr=False,
+        validation_alias=AliasChoices("GEMINI_API_KEY", "GOOGLE_API_KEY"))
+    openai_api_key: SecretStr | None = Field(default=None, exclude=True, repr=False,
+        validation_alias="OPENAI_API_KEY")
+    anthropic_api_key: SecretStr | None = Field(default=None, exclude=True, repr=False,
+        validation_alias="ANTHROPIC_API_KEY")
     model: str = "gemini-3.7-flash"
     thinking_level: Literal["auto", "low", "medium", "high"] = "auto"
     local_base_url: str = DEFAULT_LOCAL_URL
@@ -58,6 +64,9 @@ class Settings(BaseSettings):
         return type(self)(_env_file=None, **{
             **self.model_dump(), **updates,
             "GOOGLE_APPLICATION_CREDENTIALS": self.credentials_file,
+            "GEMINI_API_KEY": self.gemini_api_key,
+            "OPENAI_API_KEY": self.openai_api_key,
+            "ANTHROPIC_API_KEY": self.anthropic_api_key,
         })
 
     @property

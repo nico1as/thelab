@@ -7,7 +7,9 @@ services:
     image: thelab-controller:local
     init: true
     restart: unless-stopped
-    env_file: ${LAB_CONFIG_FILE:-.env}
+    env_file:
+      - path: ${LAB_CONFIG_FILE:-.env}
+        required: false
     environment:
       LAB_CONTAINERIZED: "true"
       LAB_DATA_DIR: /data
@@ -17,6 +19,7 @@ services:
       LAB_SELINUX: "false"
       LAB_PREVIEW_BIND_HOST: 0.0.0.0
       LAB_PREVIEW_PORT: "${LAB_PREVIEW_PORT:-8002}"
+      LAB_LOCAL_BASE_URL: "${LAB_LOCAL_BASE_URL:-http://host.docker.internal:18080/v1}"
       GOOGLE_APPLICATION_CREDENTIALS: /secrets/application_default_credentials.json
     ports:
       - "127.0.0.1:${LAB_WEB_PORT:-8001}:8001"

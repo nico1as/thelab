@@ -1877,3 +1877,13 @@ main {
 .resource-form label { display: block; margin: 16px 0; font-size: 12px; }
 .resource-form input, .resource-form textarea, .resource-form select { display: block; width: 100%; margin-top: 7px; border: 1px solid #dfdbd3; padding: 10px; background: transparent; border-radius: 6px; font: inherit; color: inherit; }
 .resource-form input[readonly] { background: #f2f0ed; }
+
+/* Workspace-level connection setup, available before the first project. */
+.connections-dialog { width: min(540px, calc(100vw - 32px)); }
+.connections-dialog [hidden] { display: none !important; }
+.connections-dialog details { margin-top: 16px; }
+.connections-dialog summary { cursor: pointer; }
+.connections-dialog label { display: block; }
+.connections-dialog select { display: block; width: 100%; margin-top: 7px; padding: 11px 12px; border: 1px solid var(--line); border-radius: 5px; background: var(--surface); color: inherit; font: inherit; }
+.connections-dialog input[type=file] { font-size: 12px; }
+#open-connections { width: 100%; text-align: left; margin-bottom: 12px; }

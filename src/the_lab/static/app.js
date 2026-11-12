@@ -843,7 +843,7 @@ async function modelPicker(aid = selectedModelAgent()?.id) {
     $('#quick-model').innerHTML = catalog.presets.map(p => `<option value="${esc(p.id)}" ${p.installed===false?'disabled':''}>${esc(p.label)}${p.installed===false?' · not installed':''}</option>`).join('') + '<option value="custom">Custom model / new release…</option>';
     const active = catalog.presets.find(p => p.settings.provider === config.provider && (config.provider === 'local' ? p.settings.local_model === config.local_model : p.settings.model === config.model));
     $('#quick-model').value = active?.id || 'custom';
-    $('#quick-model-scope').textContent = aid ? `Applies to ${name(aid)} only. New children inherit this model; existing teammates keep theirs. You control model changes. One local model can be shared by this team alongside Gemini.` : 'Default for newly created projects. Existing agents keep their model.';
+    $('#quick-model-scope').textContent = aid ? `Applies to ${name(aid)} only. New children inherit this model; existing teammates keep theirs. You control model changes. One local model can be shared by this team alongside cloud models.` : 'Default for newly created projects. Existing agents keep their model.';
     $('#quick-model-result').textContent = config.pending ? 'A change is already waiting for the current action to finish.' : '';
     renderCustomModel(config);
     populateThinking(active ? (config.provider === 'local' ? (config.local_thinking ? 'on' : 'off') : config.thinking_level || 'auto') : undefined);
@@ -851,13 +851,13 @@ async function modelPicker(aid = selectedModelAgent()?.id) {
 }
 function renderCustomModel(config) {
     const fields = [
-        ['model','Gemini model','text'],['google_location','Vertex region','text'],
+        ['model','Cloud model','text'],['google_project','Vertex project','text'],['google_location','Vertex region','text'],
         ['local_model','Local model alias','text'],['local_base_url','Local server URL','url'],
         ['context_window_tokens','Cloud context budget · tokens','number'],['local_context_tokens','Local context · tokens','number'],
-        ['local_output_tokens','Local response limit · tokens','number'],
+        ['local_output_tokens','Local response limit · tokens','number'],['model_output_tokens','Cloud response limit · tokens','number'],
         ['input_usd_per_million','Cloud input · USD / million tokens','number'],['output_usd_per_million','Cloud output · USD / million tokens','number']
     ];
-    $('#quick-custom-fields').innerHTML = `<label>Provider<select id="custom-provider"><option value="gemini">Gemini · Vertex AI</option><option value="local">Local · compatible server</option></select></label>` + fields.map(([key,label,type]) => `<label>${label}<input data-custom-model="${key}" type="${type}" ${type === 'number' ? 'min="0" step="any"' : ''} value="${esc(config[key] ?? '')}"></label>`).join('') + '<p class="muted">The selected provider must support this model and context capacity. There is no automatic fallback.</p>';
+    $('#quick-custom-fields').innerHTML = `<label>Provider<select id="custom-provider"><option value="gemini_api">Gemini · API key</option><option value="openai">OpenAI</option><option value="anthropic">Claude · Anthropic</option><option value="gemini">Gemini · Vertex AI</option><option value="local">Local · compatible server</option></select></label>` + fields.map(([key,label,type]) => `<label>${label}<input data-custom-model="${key}" type="${type}" ${type === 'number' ? 'min="0" step="any"' : ''} value="${esc(config[key] ?? '')}"></label>`).join('') + '<p class="muted">The selected provider must support this model and context capacity. There is no automatic fallback.</p>';
     $('#custom-provider').value = config.provider;
     $('#custom-provider').onchange = () => populateThinking();
 }
@@ -918,7 +918,7 @@ setInterval(async () => {
 }, 5000);
 
 async function settings() {
-    if (!state.data) return toast('Create a project first.');
+    if (!state.data) return window.labConnections.open();
     const p = state.data.project;
     $('#budget-usd').value = p.budget_usd;
     $('#budget-disk').value = p.disk_bytes / 1e9;
@@ -1403,7 +1403,7 @@ function renderLocalStatus(status) {
 }
 $('#model-preset').addEventListener('change', e => {
     const preset = state.modelCatalog.presets.find(p => p.id === e.target.value);
-    $('#model-preset-description').textContent = preset?.description || 'Enter any supported model ID, region or local endpoint below. For a new Gemini model, also set its current contract prices.';
+    $('#model-preset-description').textContent = preset?.description || 'Enter any supported model ID, region or local endpoint below. For a custom model, also set its current contract prices.';
     if (!preset) { $('#inference-advanced').open = true; return; }
     for (const [key, value] of Object.entries(preset.settings)) {
         const field = $('#inference-form').elements.namedItem(key);
@@ -1422,7 +1422,7 @@ for (const operation of ['start', 'stop']) {
 }
 function inferenceDraft() {
     const config = Object.fromEntries(new FormData($('#inference-form')));
-    for (const key of ['local_context_tokens', 'context_window_tokens', 'local_output_tokens', 'input_usd_per_million', 'output_usd_per_million']) config[key] = Number(config[key]);
+    for (const key of ['local_context_tokens', 'context_window_tokens', 'local_output_tokens', 'model_output_tokens', 'input_usd_per_million', 'output_usd_per_million']) config[key] = Number(config[key]);
     config.local_thinking = config.local_thinking === 'true';
     config.job_output_bytes = Math.round(Number(config.job_output_mb) * 1e6);
     delete config.job_output_mb;
@@ -1482,7 +1482,8 @@ document.addEventListener('submit', async e => {
         await projects();
         const previous = localStorage.getItem('lab-project');
         const p = state.projects.find(p => p.id === previous) || state.projects.at(-1);
-        if (p) await selectProject(p.id)
+        if (p) await selectProject(p.id);
+        if (state.health.setup_required) await window.labConnections.open();
     } catch (e) {
         $('#connection').textContent = 'Offline';
         toast(e.message)

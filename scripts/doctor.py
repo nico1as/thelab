@@ -15,10 +15,10 @@ import docker
 import google.auth
 import httpx
 
-from the_lab.api import InferenceSettings
-from the_lab.config import Settings
+from the_lab.credentials import configured
 from the_lab.execution import Sandbox
 from the_lab.inference_catalog import LocalServer
+from the_lab.inference_settings import load_configuration
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -91,11 +91,9 @@ def main():
     if sys.platform != 'linux':
         print('FAIL  Run the controller on Linux; Windows/macOS use the Docker Compose installation.')
         return 1
-    settings = Settings()
-    saved = settings.data_dir / 'inference.json'
-    if saved.exists():
-        settings = settings.reconfigured(InferenceSettings.model_validate_json(saved.read_text()).model_dump())
-        print('INFO  Using saved model defaults from data_dir/inference.json (overrides .env).')
+    settings = load_configuration()
+    if (settings.data_dir / 'inference.json').exists():
+        print('INFO  Using saved UI model defaults (overrides model values in .env).')
 
     def storage():
         settings.data_dir.mkdir(parents=True, exist_ok=True)
@@ -117,7 +115,9 @@ def main():
               + (' + HTTPS to PyPI' if args.network else ''),
               lambda: asyncio.run(sandbox_check(settings, args.network)))
 
-    if settings.provider == 'gemini':
+    if not configured(settings):
+        print('INFO  Model setup pending. Start THELAB and open Models & connections; no .env editing required.')
+    elif settings.provider == 'gemini':
         def cloud():
             if not settings.google_project.strip():
                 raise RuntimeError('Set LAB_GOOGLE_PROJECT in .env to your Vertex AI project')
@@ -135,6 +135,8 @@ def main():
               'that check makes a small billed request.')
         if not settings.input_usd_per_million or not settings.output_usd_per_million:
             print('WARN  Model pricing is incomplete. Configure prices before relying on the USD budget.')
+    elif settings.provider != 'local':
+        print('OK    Provider key configured. Use Test connection in the UI to verify model access.')
     else:
         server = LocalServer(settings.data_dir, settings.local_server_port)
         if (settings.local_base_url.rstrip('/') == server.base_url

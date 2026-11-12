@@ -12,88 +12,58 @@ Docker Desktop uses an internal Linux backend on Windows/macOS. This is part of 
 
 The containerized path has been exercised on Linux with a real engine, shared volumes, sandbox commands, restart recovery and Chrome previews. Physical Windows/macOS installations have not been executed in this development environment; see the validation notes at the end of this guide.
 
-### 1. Clone and configure
+### 1. Clone, build and start
+
+Use Docker Compose **2.24 or newer** (included in current Docker Desktop). These commands work in PowerShell and macOS/Linux terminals:
 
 ```bash
 git clone https://github.com/nico1as/thelab.git
 cd thelab
-```
-
-On **macOS/Linux**:
-
-```bash
-cp -n .env.docker.example .env
-mkdir -p .secrets
-```
-
-On **Windows PowerShell**:
-
-```powershell
-if (-not (Test-Path .env)) { Copy-Item .env.docker.example .env }
-New-Item -ItemType Directory -Force .secrets | Out-Null
-```
-
-Use a separate checkout if you already run a native Linux installation. Keep its `.env`, data directory and controller unchanged. Compose creates its own named data volume; it does not automatically import a native installation's `data/`.
-
-Edit `.env` with your actual Vertex configuration:
-
-```dotenv
-LAB_PROVIDER=gemini
-LAB_GOOGLE_PROJECT=your-google-cloud-project
-LAB_GOOGLE_LOCATION=your-allowed-region
-LAB_MODEL=your-allowed-gemini-model-id
-```
-
-Set the applicable input/output prices before relying on the estimated USD budget. The model and region must be permitted by your organization's policy.
-
-### 2. Provide Gemini credentials, or select local inference
-
-For Gemini, obtain an ADC file using your organization's procedure or [Google's ADC setup](https://docs.cloud.google.com/docs/authentication/set-up-adc-local-dev-environment). `gcloud auth application-default login` is the usual local login command. Copy the ADC file into the ignored `.secrets` directory; **do not paste the token into `.env` or chat**.
-
-On **macOS/Linux**, substituting your actual ADC path:
-
-```bash
-cp /absolute/path/application_default_credentials.json .secrets/application_default_credentials.json
-chmod 700 .secrets
-chmod 600 .secrets/application_default_credentials.json
-```
-
-On **Windows PowerShell**, substituting your actual ADC path:
-
-```powershell
-Copy-Item 'C:\path\application_default_credentials.json' '.secrets\application_default_credentials.json'
-```
-
-The file is mounted read-only into the controller. It is excluded from Git and image builds, and never mounted into agent sandboxes. If you refresh/recreate the original ADC file later, replace this copy as well. Keep `.secrets` in your private user directory; on Windows use normal user-folder access controls.
-
-For **local-only inference**, no ADC file is required. Keep the empty `.secrets` directory and configure an existing compatible server on your machine:
-
-```dotenv
-LAB_PROVIDER=local
-LAB_LOCAL_BASE_URL=http://host.docker.internal:18080/v1
-LAB_LOCAL_MODEL=your-served-model-alias
-```
-
-`host.docker.internal` is Docker Desktop's host address, not the controller container's loopback. The model server must accept connections from Docker. On Linux, use an explicit reachable private IP or configure the host gateway. See [Local models](local-models.md) for GPU and adapter limitations. The Compose installation does not automatically install a native Apple Metal or Windows GPU inference engine.
-
-### 3. Build, check and start
-
-These commands are the same in PowerShell and macOS/Linux terminals:
-
-```bash
 docker compose --profile build build
-docker compose run --rm --no-deps thelab python scripts/doctor.py --sandbox --network
 docker compose up -d thelab
 ```
 
-The first build downloads Python dependencies and Linux packages. The diagnostic creates and removes its own sandbox, tests shared files and HTTPS to PyPI, and checks provider configuration without generating model output. It does not validate model permissions; use **Test connection** in the UI for that small real request.
+Open **http://127.0.0.1:8001**. No `.env` file is required. The first build downloads Python dependencies and Linux packages.
 
-Open **http://127.0.0.1:8001**. The controller runs in the background. Inspect it with:
+Use a separate checkout if you already run a native Linux installation. Compose creates its own named data volume; it does not automatically import a native installation's `data/`.
+
+### Models & connections
+
+The first launch opens the connection screen. It remains available at the bottom of the left sidebar, even without a project.
+
+| Connection | What you provide | Current adapter capabilities |
+| --- | --- | --- |
+| Gemini API | An AI Studio API key and model | Text, THELAB tools, supported native media and grounded search |
+| OpenAI | An OpenAI API key and model | Text and THELAB tools through Responses API |
+| Claude | An Anthropic API key and model | Text and THELAB tools through Messages API |
+| Vertex AI | An ADC JSON file, target Google project, allowed region and model | Gemini's existing text, tools, media and search adapter |
+| Local | A reachable compatible server URL and served model alias | Existing local text/tool adapter; capabilities depend on the model |
+
+Choose **Save connection**, or **Save & test** to make a small real inference request. Testing sends only a short probe, no project history, and executes no tools. An unconfigured provider does not prevent the controller from starting. No provider is used as an automatic fallback.
+
+Listed model presets supply thinking and estimated token prices. Custom model IDs remain editable; set their contract prices in execution settings before relying on the USD ceiling. Zero means **unknown**, not free. The default operational context budget is 131,072 tokens, with up to 16,384 reserved for a cloud response. Adjust it to the selected model if needed. New projects start with USD 30, unlimited total tokens and 5 GB of storage. Estimates do not replace provider billing controls and may differ with caching, search charges or negotiated pricing.
+
+API subscriptions for consumer chat applications are not API credentials. Use a key from the provider's developer console. Account permissions, billing, quotas and regional policies still apply. Source references: [Gemini API](https://aistudio.google.com/docs/get-started), [OpenAI Responses](https://developers.openai.com/api/docs/guides/migrate-to-responses), [Claude Messages](https://platform.claude.com/docs/en/api/messages/create).
+
+**Vertex ADC:** the JSON file supplies authentication and may suggest a project (`project_id` or `quota_project_id`). A quota/billing project is not necessarily the target Vertex project. Review it in the UI; the region cannot be inferred from ADC. Use your organization's credentials procedure or [Google's ADC setup](https://docs.cloud.google.com/docs/authentication/set-up-adc-local-dev-environment). Authorized-user and service-account uploads are supported. Other ADC types can still use `GOOGLE_APPLICATION_CREDENTIALS` in advanced deployments.
+
+**Local models:** in Docker Desktop use `http://host.docker.internal:18080/v1` for a server running on your host. On Linux, use a reachable private IP or configure the host gateway. The server must accept Docker connections. Compose does not install a native Metal or Windows GPU inference engine. See [Local models](local-models.md).
+
+**Storage and existing installations:** public defaults live in `data/inference.json` (`/data/inference.json` in Compose); private keys and uploaded ADC live in `data/credentials/`. Keys are stored in files with owner-only permissions on Linux, never returned by the API or mounted into agent containers. This is filesystem protection, not encryption at rest. Protect your data volume and backups. Leave a key blank to keep it; enter a new key to replace it. Pause working agents before changing connections.
+
+Existing `.env` values remain supported. Saved UI settings override only the public fields they contain, so old files without a Google project preserve the existing environment setting. Saved UI credentials take precedence over environment credentials. Old Compose installs can keep `.secrets/application_default_credentials.json`; uploads use the data volume instead. Google project/region values are preserved when selecting a different default provider. Existing agents retain their models; change an individual agent on its card.
+
+### Optional diagnostics and infrastructure settings
 
 ```bash
+docker compose run --rm --no-deps thelab python scripts/doctor.py --sandbox --network
 docker compose ps
 docker compose logs -f thelab
 ```
+
+The diagnostic creates and removes its own sandbox, tests shared files and HTTPS to PyPI, and checks configuration without generating model output. Pending model setup is informational; use **Save & test** to verify model access. New provider protocol and persistence tests run without paid calls; account-specific OpenAI/Claude/API-key Gemini access must be tested with your own key.
+
+Only copy `.env.docker.example` to `.env` if you need infrastructure overrides such as ports or a local server address. Ordinary model setup is entirely in the browser.
 
 Interactive HTML uses separate `*.localhost` origins on loopback port **8002**. Modern browsers resolve these addresses locally; they do not contact a public website. If a corporate proxy interferes, exempt localhost and its subdomains. `LAB_WEB_PORT` and `LAB_PREVIEW_PORT` change the published ports; restart Compose after changing them. Do not set both to the same port.
 
@@ -123,7 +93,7 @@ The automated checks cover the actual containerized controller, isolated sibling
 
 - **Linux**, with Git and [uv](https://docs.astral.sh/uv/getting-started/installation/). Setup installs Python 3.13 if there is no existing virtual environment; the application supports Python 3.11+.
 - A running **[Docker Engine](https://docs.docker.com/engine/install/)** or **[Podman](https://podman.io/docs/installation)**, accessible by your normal user through a local Unix socket.
-- For Gemini: a Google Cloud project with billing, Vertex AI access, an allowed model/region and Application Default Credentials (ADC).
+- For cloud inference: a provider API key, or Google ADC plus a permitted Vertex project/model.
 - For local inference instead: an installed model server. The bundled installer targets Linux x86-64 with NVIDIA CUDA; see [local models](local-models.md).
 - Internet access for initial installation and image downloads, and for Gemini or network tools during use. Allow disk space for the Python environment, container image and your project data; local model weights need tens of GB more.
 
@@ -158,40 +128,17 @@ For a nonstandard local socket on first installation, use `LAB_DOCKER_HOST=unix:
 
 Setup installs the dependencies locked in `uv.lock`, creates a private `.env` and builds `the-lab-sandbox:local`. It **preserves existing `.env` and project data**, uses the container build cache on subsequent runs and makes no model calls. The first image build can take several minutes. It never copies your credentials or project data into the image.
 
-#### 3. Configure your model
+#### 3. Model setup
 
-For Gemini, [create ADC](https://docs.cloud.google.com/docs/authentication/set-up-adc-local-dev-environment) with the Google Cloud CLI:
+Configure **Models & connections** in the browser after starting the controller. No manual model settings are required in `.env`. Existing environment settings and Google ADC paths are preserved. All provider and credential rules above also apply to native installations.
 
-```bash
-gcloud auth application-default login
-```
-
-Edit `.env` and set your own values:
-
-```dotenv
-LAB_PROVIDER=gemini
-LAB_GOOGLE_PROJECT=your-google-cloud-project
-LAB_GOOGLE_LOCATION=your-allowed-region
-LAB_MODEL=your-allowed-gemini-model-id
-```
-
-Use an exact model ID and region that your project permits. The presets are conveniences, not a guarantee of access. If your organization supplied an existing ADC file, skip login and set its **absolute path** in `.env`:
-
-```dotenv
-GOOGLE_APPLICATION_CREDENTIALS=/absolute/path/application_default_credentials.json
-```
-
-Otherwise leave that variable unset: the Google SDK finds your normal ADC. Credentials stay on the controller and are not mounted in project containers. `.env` is ignored by Git; do not paste credentials into project chat.
-
-Set `LAB_INPUT_USD_PER_MILLION` and `LAB_OUTPUT_USD_PER_MILLION` to your applicable model prices if you want estimated cost limits. Zero means **unknown**, not free. The initial project budget is USD 30, unlimited tokens and 5 GB of project storage; the UI lets you change these limits. Cost estimates do not replace your provider's billing controls.
-
-**Local-only alternative:** after setup, install one model:
+For a local model on supported NVIDIA Linux machines, optionally install weights first:
 
 ```bash
 .venv/bin/python scripts/install_local_models.py --model qwen3-coder
 ```
 
-Then set `LAB_PROVIDER=local` and `LAB_LOCAL_MODEL=qwen3-coder` in `.env`. Gemini credentials are unnecessary for local-only use. This optional download is large; [the local-model guide](local-models.md) covers hardware, other presets and limitations. There is no automatic cloud fallback.
+Then select the installed model from the UI. This is a large download; see [Local models](local-models.md). No cloud credentials are needed for local-only use.
 
 #### 4. Check and start
 
@@ -200,8 +147,8 @@ Then set `LAB_PROVIDER=local` and `LAB_LOCAL_MODEL=qwen3-coder` in `.env`. Gemin
 ./scripts/start.sh
 ```
 
-Open **http://127.0.0.1:8001**. Keep this terminal open; `Ctrl-C` stops the controller. For another port: `./scripts/start.sh --port 8002`. The launcher always uses this checkout's configuration and environment, even when called from another directory.
+Open **http://127.0.0.1:8001**. Keep this terminal open; `Ctrl-C` stops the controller. For another port: `./scripts/start.sh --port 8010`. The launcher always uses this checkout's configuration and environment, even when called from another directory.
 
 The diagnostic checks configuration, data-directory access, the image, a real sandbox command, shared files, Python/pip and HTTPS access to PyPI. It removes its temporary container and files. It makes **no model request** and does not prove that Vertex will permit your selected model. Without `--network`, the sandbox check does not contact PyPI; without `--sandbox`, no test container is started.
 
-In the UI, open the model settings and use **Test connection** before starting your first project. This makes a small real inference request; cloud providers may bill it. Then create a project and give the director your objective.
+In the UI, open **Models & connections** and use **Save & test** before starting your first project. This makes a small real inference request; cloud providers may bill it. Then create a project and give the director your objective.

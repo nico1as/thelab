@@ -12,11 +12,14 @@ Examples using isolated application instances and temporary projects:
 uv run --locked --extra dev python tests/acceptance/check_file_editor_browser.py
 uv run --locked --extra dev python tests/acceptance/check_workbench_browser.py
 uv run --locked --extra dev python tests/acceptance/check_workbench_browser.py --shared-preview
+uv run --locked --extra dev python tests/acceptance/check_connections_browser.py
 ```
 
 The first covers source editing, tabs, previews and conflicts. The second covers inline deliverables, history/graph and agent model controls. Other browser checks cover specific chat, memory and collaboration behaviors. Generated screenshots and reports go to `artifacts/`.
 
 `--shared-preview` verifies distinct `*.localhost` origins served on one port, as used by Compose.
+
+The connection check covers fresh onboarding, private key persistence, ADC project suggestions and desktop/mobile display. Its deliberately nonfunctional test key exercises storage only; it does not test cloud inference or account access.
 
 ## Containerized installation
 
