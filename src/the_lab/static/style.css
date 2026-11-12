@@ -142,7 +142,7 @@ small {
 }
 
 /* Carbon identity: typewritten chrome, readable prose and source code. */
-button, select, .nav-caption, .eyebrow, .edition, .breadcrumbs,
+button, select, .nav-caption, .eyebrow, .breadcrumbs,
 .status-pill, .panel-title, .conversation-header h1, .empty h2,
 .dialog h2, .drawer h2, .message-meta, .message-label,
 .workbench-page-header h2, .workbench-page-header h3,
@@ -180,19 +180,10 @@ button, select, .nav-caption, .eyebrow, .edition, .breadcrumbs,
 .brand-logo {
     display: block;
     width: 155px;
-    max-width: calc(100% - 33px);
+    max-width: 100%;
     height: auto
 }
 
-.edition {
-    font-size: 9px;
-    align-self: flex-start;
-    letter-spacing: 0;
-    border: 1px solid #ddd9d0;
-    padding: 2px 4px;
-    border-radius: 4px;
-    margin-left: 2px
-}
 
 .nav-caption,
 .eyebrow {
