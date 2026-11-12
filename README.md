@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="docs/assets/logo.svg" width="440" alt="THELAB — collaborative AI workspace">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="src/the_lab/static/logo-inverse.svg">
+    <img src="src/the_lab/static/logo.svg" width="440" alt="THELAB — collaborative AI workspace">
+  </picture>
 </p>
 
 <h1 align="center">THELAB</h1>

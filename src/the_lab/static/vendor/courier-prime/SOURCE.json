@@ -1,0 +1,21 @@
+{
+  "upstream": "https://github.com/google/fonts/tree/main/ofl/courierprime",
+  "revision": "7204f5a9b1e530633e00c67bd4954ceb7d8c2483",
+  "files": [
+    {
+      "file": "CourierPrime-Regular.ttf",
+      "url": "https://raw.githubusercontent.com/google/fonts/7204f5a9b1e530633e00c67bd4954ceb7d8c2483/ofl/courierprime/CourierPrime-Regular.ttf",
+      "sha256": "72f793376f8e2841656bf21d77a5de010f2929bd6956a22ee848ad0c7eb978af"
+    },
+    {
+      "file": "CourierPrime-Bold.ttf",
+      "url": "https://raw.githubusercontent.com/google/fonts/7204f5a9b1e530633e00c67bd4954ceb7d8c2483/ofl/courierprime/CourierPrime-Bold.ttf",
+      "sha256": "ff1f38786c849d1c41fa8e447960abdb2bd75fdfb0cfcdeb524fad65a5af3638"
+    },
+    {
+      "file": "OFL.txt",
+      "url": "https://raw.githubusercontent.com/google/fonts/7204f5a9b1e530633e00c67bd4954ceb7d8c2483/ofl/courierprime/OFL.txt",
+      "sha256": "9a755af092b494944c99f471be6fddd19b006a448fefdc4717e4ee0aa09a97b0"
+    }
+  ]
+}
