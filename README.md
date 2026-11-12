@@ -1,130 +1,156 @@
-# THE LAB
+# THELAB
 
-Un atelier de travail partagé entre l’humain et des agents généralistes. Le salon est le point d’entrée : on propose, on questionne, on confronte les résultats et on décide ensemble.
+A shared research and coding workspace for humans and AI agents. Work in one chat room: bring ideas, ask questions, delegate, review code and discuss results with the team while it works.
 
-L’interface est en anglais. Les conversations, les noms déjà attribués aux agents et les documents existants conservent leur langue ; les agents continuent à répondre dans la langue de l’humain.
+Agents can create subagents, use a terminal, edit shared files, run tests and publish images, audio, video or interactive HTML in the conversation. Projects keep their messages, memory, files and action history across controller restarts. Each agent can use a different supported model, chosen by the human.
 
-Cette V2 est indépendante de `vla-autolab`. Pas de migration des anciens projets, de MLflow, d’ADK, de service de messagerie ou d’exécution simulée. Le fournisseur initial est Gemini sur Vertex AI ; le code ne délègue rien à Codex.
-
-## Démarrage
-
-Prérequis : Python 3.11+, `uv`, Docker ou Podman avec socket compatible Docker, accès Vertex AI et ADC sur le contrôleur.
-
-```bash
-cd /home/nico/_N/thelab/the-lab-io
-uv sync --frozen --extra dev
-cp .env.example .env  # seulement à la première installation ; préserver une configuration existante
-docker build -f Dockerfile.sandbox -t the-lab-sandbox:local .
-# Renseigner .env : ADC, projet/région/modèle, socket et image du conteneur.
-uv run --frozen the-lab --port 8001
-```
-
-Ouvrir **http://127.0.0.1:8001**. Une configuration locale est déjà préparée sur la machine de développement ; son fichier `.env` est ignoré par Git. Les identifiants ADC restent dans leur emplacement d’origine et ne sont jamais montés dans la sandbox.
-
-Avec Podman rootless : `LAB_USERNS=keep-id`, `LAB_SELINUX=true` si nécessaire, et le socket de votre service Podman dans `LAB_DOCKER_HOST`. Le service de conteneurs doit pouvoir accéder aux chemins absolus du dossier `data`.
-
-L’application écoute uniquement sur loopback. Pour y accéder depuis un autre ordinateur, utiliser un tunnel SSH. Elle n’a pas encore d’authentification multiutilisateur et ne doit pas être exposée directement sur Internet.
-
-La suppression d’un projet retire ses fichiers et ses données SQLite. L’espace SQLite libéré est ensuite rendu au disque par petits lots lorsque le contrôleur n’a plus de travail modèle en cours et qu’aucun message récent n’est arrivé. Cette maintenance ne bloque pas volontairement un autre écrivain : elle réessaie plus tard si SQLite est occupé. Au premier démarrage d’une ancienne base, THELAB crée une sauvegarde vérifiée sous `data/backups/before-sqlite-compaction-*`, reconstruit la base une seule fois et active le nettoyage incrémental. Les liens de recherche en mémoire sont vérifiés après reconstruction. Les sauvegardes sont conservées séparément ; supprimer un projet ne supprime pas ces copies historiques.
-
-## Modèles et améliorations du harness
-
-Gemini 3.7 Flash est validé sur Vertex `eu`. Chaque agent possède désormais son propre modèle et niveau de réflexion, choisis uniquement par l’humain depuis sa carte. Un enfant hérite du choix de son parent à sa création. Un changement attend la fin du tour outil/modèle en cours ; les commandes continuent. Le choix global sert de défaut aux nouveaux projets et ne remplace pas les choix des équipes existantes. `data/inference.json` conserve ces défauts, prioritaires sur `.env`.
-
-Commandes courtes avec résultat immédiat, arrêt explicite des logs excessifs, lecture PDF, références de sources conservées après compression et diagnostics d’échecs répétés : voir [configuration, limites et validations](docs/harness-evidence-and-local.md). Qwen3.8 27B et Qwen3-Coder 30B-A3B sont maintenant installés et validés sur le GPU de cette machine. Cliquer sur le nom du modèle dans le chat pour choisir un preset ou un nouvel identifiant. Voir [modèles locaux, mesures et changement de modèle](docs/local-models.md). Sur une autre machine, le script d’installation récupère les poids et le moteur CUDA.
-
-## Modèles mixtes, livrables dans le chat et histoire du projet
-
-Une équipe peut mélanger plusieurs modèles Gemini avec un type de modèle local installé (Qwen ou Gemma). Les appels cloud restent parallèles ; les appels locaux passent dans une file explicite, pour respecter l’unique moteur GPU. Le budget financier reste commun au projet, avec attribution par modèle. Aucun agent ne peut changer son propre modèle et aucun repli cloud n’est automatique. Lors d’un changement vers un contexte plus petit, les anciens tours sont résumés par fragments compatibles ; les dernières demandes humaines restent intactes et les originaux archivés.
-
-L’explorateur et l’éditeur à onglets restent accessibles à côté du chat, avec recherche de fichiers (`Ctrl/Cmd+P`). Il n’y a plus de panneau Run/Test ni de terminal intégré. Pour exécuter le projet sur sa machine, l’humain peut demander au directeur un script de préparation de l’environnement, d’installation des dépendances et de lancement, puis l’exécuter dans son propre terminal. Les agents continuent à coder et à tester dans leur conteneur ; leurs sorties restent consultables dans **Activity**. Les anciennes traces de terminaux sont conservées, mais aucun outil ne propose de nouvelles exécutions sur la machine de l’humain.
-
-**Les livrables s’affichent directement sous les messages** : images, lecteurs audio/vidéo, code avec coloration et pages HTML/SVG interactives. Un agent utilise `attachment(operation="publish", path="motion/index.html", caption="Voici l’animation. Qu’en penses-tu ?")`, ou publie plusieurs fichiers puis envoie leurs identifiants dans `chat(attachments=[...], text=...)`. Il n’est pas nécessaire d’ouvrir une vue de prévisualisation séparée. La page HTML et ses ressources locales référencées sont conservées en version immuable ; `files` permet d’ajouter des fichiers de données chargés dynamiquement. Le navigateur l’exécute sur une origine séparée, sans accès au contrôleur. Les dépendances distantes ne sont pas chargées automatiquement ; prévoir une version locale ou autonome. Une application nécessitant un serveur backend, des cookies ou du stockage d’origine doit être lancée séparément.
-
-Le bouton de pièce jointe, le glisser-déposer et le collage d’image acceptent documents, code, images, audio et vidéo. La limite par fichier est de 100 Mio, ajustable via `LAB_ATTACHMENT_MAX_BYTES`. Le fichier est partagé à l’équipe, même si son message reste privé. Une copie de travail se trouve sous `attachments/` ; l’original immuable est conservé séparément et compte également dans le stockage du projet. Le modèle destinataire reçoit seulement les médias pertinents. Gemini peut traiter nativement les formats pris en charge ; les adaptateurs locaux signalent leur limitation au texte. Les limites propres au fournisseur continuent de s’appliquer. Voir la [référence officielle des entrées Gemini](https://docs.cloud.google.com/gemini-enterprise-agent-platform/reference/models/inference).
-
-**Decision graph**, directement dans la barre au-dessus du chat, ouvre le graphe navigable du projet. L’onglet **Timeline** propose la chronologie correspondante. Les liens relient les sources effectivement enregistrées : messages, réponses, délégations, appels, commandes, publications et décisions de configuration. Le détail indique les preuves disponibles ; « in context » ne prouve pas qu’un message a causé une décision. Les anciens projets peuvent manquer de liens ou de versions de fichiers. Cette vue consulte l’histoire : elle ne relance pas les commandes et ne restaure pas le projet. Elle expose les explications publiques, jamais un raisonnement interne privé.
-
-## Collaborer
-
-- Créer un projet avec son objectif. Le directeur commence à travailler avec de vrais outils.
-- Écrire dans le salon : sans mention, le message est livré au directeur. `@Maya` livre le message à Maya, où que soit la mention dans le texte. `@all` livre explicitement à tous les agents ouverts.
-- Les mentions dans les bilans et mises à jour des agents sont des références : elles ne réveillent pas les collègues. Un agent fermé peut toujours être cité. Les échanges ordinaires entre agents sont lus au prochain tour sans annuler les outils prévus ; une correction urgente peut utiliser `chat(interrupt=true)` pour demander une réévaluation avant le prochain outil.
-- Les intentions publiques des agents sont repliées près de leurs messages. Le lien **Intention(s)** ouvre un groupe ; **Show intentions** les ouvre toutes et mémorise cette préférence dans le navigateur. Les bilans courts restent visibles en plus petit et en italique. Ces textes sont des communications publiques du modèle, pas son raisonnement interne privé.
-- Cliquer sur un agent pour ouvrir une conversation directe. Les autres agents ne reçoivent pas automatiquement cet échange.
-- Choisir **Idea** pour proposer une piste, **Decision** dans le salon pour enregistrer une orientation dans `DECISIONS.md`. Les décisions d'une conversation directe restent dans ce canal.
-- **Memory** recherche les notes, anciens échanges et archives. **Notes** sur un agent ouvre ses carnets de perspective et de travail. Les documents restent en Markdown libre ; **Previous versions** permet de préparer une restauration. Voir [Mémoire vivante](docs/memory.md).
-- Lorsqu'une limite de stockage, coût, agents ou commandes est atteinte, une carte du directeur permet d'approuver un nouveau plafond, conserver celui-ci ou mettre le projet en pause. La détection est automatique, sans appel modèle supplémentaire. Les limites des agents et commandes sont réglables par projet. Voir [Décisions de quota](docs/quota-decisions.md).
-- Répondre aux questions des agents dans les cartes dédiées. Une question bloquante attend une réponse explicite ; les autres agents continuent.
-- Un message comme `STOP` ou `@Maya STOP` reste une instruction à interpréter par l’agent, qui peut terminer son opération en cours avant de s’arrêter. Le bouton **■ Stop** est le contrôle immédiat : pause de toute l’équipe depuis le salon, ou de l’agent et de ses descendants depuis sa conversation. La reprise après ce bouton est explicite.
-- Après l’arrêt, le bouton devient **▶ Resume**. Une pause globale se reprend au niveau du projet, y compris depuis une carte d’agent ; une pause locale reprend l’agent et ses sous-agents. Les questions bloquantes et les limites du projet restent respectées.
-- Ouvrir **Activité** pour voir les commandes, leurs sorties réelles et leurs codes de retour. Un terminal permet d’envoyer du texte au processus ou de l’arrêter.
-- Ouvrir **Mémoire** pour lire et modifier les documents. L’éditeur refuse d’écraser un fichier modifié depuis son ouverture.
-- Les limites et la reprise restent disponibles dans les réglages, y compris après un échec. Un agent terminé reste consultable ; son parent ou l’humain peut le clore.
-
-## Ce qui persiste
+## How it runs
 
 ```text
-data/
-  control.sqlite              état opérationnel, messages, livraison, sessions et événements
-  projects/<id>/              le vrai dossier monté en /project dans la sandbox
-    OBJECTIVE.md
-    STATE.md
-    DECISIONS.md
-    notes/                    créé selon les besoins du projet
-    ...                       code, tests, données, résultats
-    .thelab/                  environnement Python partagé, home, temporaire
-  runtime/<id>/<job>/          état et sortie de chaque commande
-  history/<agent>/             historiques originaux avant compression
-  assets/<project>/<id>/       originaux immuables des pièces jointes et publications
-  host-runtime/<project>/      superviseur et sorties des commandes sur la machine
+Browser → THELAB controller on your Linux machine → Gemini / local model
+                       │
+                       ├── SQLite, messages, memory and attachments
+                       └── One persistent Docker/Podman container per project
+                                      │
+                              Shared project files
 ```
 
-Les fichiers du projet ne sont pas une synchronisation différée : le conteneur travaille sur le même dossier monté. Les documents de mémoire sont relus à chaque appel du modèle. Les discussions et hypothèses pertinentes doivent être consolidées dans ces fichiers ; toute la conversation n’est pas réinjectée à tous les agents.
+**The controller runs on the host; containers run agent commands.** Starting Docker alone does not start THELAB. There is no frontend build step, Node.js requirement, separate database server or cloud deployment to configure. No GPU is needed when using Gemini.
 
-## Exécution et reprise
+## Requirements
 
-Un conteneur persiste par projet. Chaque commande reçoit un processus supervisé, un PTY et un groupe de processus propres. Le répertoire de travail est explicite ; `cd` et les variables shell ne survivent pas à une commande, contrairement aux fichiers et à l’environnement Python partagé. `/tmp` est un dossier du projet, sans petit tmpfs supplémentaire.
+- **Linux**, with Git and [uv](https://docs.astral.sh/uv/getting-started/installation/). Setup installs Python 3.13 if there is no existing virtual environment; the application supports Python 3.11+.
+- A running **[Docker Engine](https://docs.docker.com/engine/install/)** or **[Podman](https://podman.io/docs/installation)**, accessible by your normal user through a local Unix socket.
+- For Gemini: a Google Cloud project with billing, Vertex AI access, an allowed model/region and Application Default Credentials (ADC).
+- For local inference instead: an installed model server. The bundled installer targets Linux x86-64 with NVIDIA CUDA; see [local models](docs/local-models.md).
+- Internet access for initial installation and image downloads, and for Gemini or network tools during use. Allow disk space for the Python environment, container image and your project data; local model weights need tens of GB more.
 
-Une commande avec `timeout=0` peut rester active comme service ou entraînement. Elle survit au redémarrage du contrôleur, tant que le conteneur reste vivant. Le superviseur ne relance jamais automatiquement une commande interrompue. Lorsqu’une action a un résultat incertain après crash, l’agent doit inspecter le travail avant de la retenter. Pause/fermeture d’un agent arrête aussi ses commandes et ses descendants.
+The supported deployment is a native Linux controller with a local container engine. macOS/Windows, Docker Desktop and remote container engines are **not validated**: the supervisor depends on Linux `/proc` and Unix sockets shared between host and container. Use a Linux machine or VM and an SSH tunnel from other operating systems.
 
-Les messages sont stockés avant leur livraison. Leur consommation et leur insertion dans le contexte ont lieu dans une même transaction. Les messages, y compris `STOP`, sont pris en compte entre les appels d’outils. Le bouton d’arrêt passe directement par le contrôleur : il persiste la pause, annule les boucles modèle et demande l’arrêt des processus concernés, sans appeler Gemini. Les commandes déjà en cours de lancement sont suivies jusqu’au retour du lancement avant leur arrêt. Une réponse reçue pendant une attente de commande rend la main à l’agent.
+## Install from a fresh clone
 
-Une réponse Gemini vide, tronquée ou invalide n’est ni exécutée ni ajoutée à l’historique. Le contrôleur redemande une réponse exploitable, en rappelant de respecter les dernières instructions humaines. Après trois tentatives infructueuses, l’agent passe en **Récupération Gemini**, sans échec de sa tâche ni arrêt de ses collègues. Les reprises automatiques sont espacées de 30, 60, 120, 240 puis 300 secondes, sous les limites existantes ; cet état persiste au redémarrage. Un refus explicite du fournisseur exige une intervention, sans répétition automatique.
+### 1. Prepare your container engine
 
-La compression crée un résumé factuel via Gemini et conserve l’historique original. Les décisions humaines, questions ouvertes, fichiers et travaux en cours sont fournis séparément du résumé. Ce mécanisme est implémenté ; la rétention de connaissances sur plusieurs jours reste à évaluer.
+For Docker, verify that `docker info` succeeds **without sudo**. Follow the Docker installation instructions for your distribution if necessary.
 
-## Limites explicites de cette première tranche
-
-- Workspace partagé, sans fusion automatique de worktrees. Les agents doivent se répartir les fichiers. L’édition textuelle exacte détecte certains conflits ; elle ne protège pas contre toutes les courses avec des commandes shell concurrentes.
-- Les services HTTP sont prévisualisables ; pas encore de proxy WebSocket, de navigateur intégré aux outils agent, ni d’ordonnanceur GPU.
-- Budget initial : 30 USD, tokens sans plafond, stockage global de 5 Go. Le coût est une estimation avec tarifs configurés, pas une facture fournisseur. Sans tarifs, l’interface l’indique et ne prétend pas appliquer le plafond financier. Le contrôle du disque est périodique, pas un quota noyau dur.
-- Les statistiques de fichiers mesurent les changements du projet pendant une période de travail : des changements concurrents peuvent être comptés dans plusieurs bilans. Une validation référencée signifie que des commandes ont réussi, pas que le résultat est scientifiquement prouvé.
-- Pas de push Git distant, de compatibilité avec les anciennes bases, ni de promesse d’autonomie validée sur 72 heures.
-
-## Vérification
+For rootless Podman on a systemd distribution:
 
 ```bash
-uv run --frozen --extra dev pytest -q
-LAB_CONTAINER_TESTS=1 uv run --frozen --extra dev pytest tests/test_sandbox.py -q
-# Chrome et socket conteneur disponibles ; projets de test isolés :
-uv run --frozen --extra dev python scripts/check_workbench_browser.py
-uv run --frozen --extra dev python scripts/check_working_notes_browser.py
-# Consomme de vrais appels Vertex AI ; conserve son projet pour inspection :
-uv run --frozen --extra dev python scripts/check_live.py
-uv run --frozen --extra dev python scripts/check_resume.py
+systemctl --user enable --now podman.socket
+podman info
 ```
 
-Les tests de stockage/routage n’utilisent pas de faux modèle. Le test de conteneur est ignoré sans activation explicite. Le parcours live utilise réellement l’API, les agents et le conteneur ; aucun succès fournisseur n’est simulé.
+THELAB uses Podman's [Docker-compatible API socket](https://docs.podman.io/en/latest/markdown/podman-system-service.1.html). Setup detects the socket, rootless user mapping and SELinux. It does not change system policy or install a container engine.
 
-Voir [les choix d’architecture](docs/architecture.md) et [les validations effectuées](docs/validation.md).
+### 2. Clone and install
 
-## Échanges et attentes
+```bash
+git clone https://github.com/nico1as/thelab.git
+cd thelab
+./scripts/setup.sh
+```
 
-Les agents lisent le salon à leurs frontières de travail. Une attente reste réceptive aux informations générales et conserve sa dépendance. Les demandes adressées, réponses, fins de jobs et décisions humaines passent par des événements persistés, sans relance périodique du modèle. **Reply** et **Discussion** permettent de rejoindre les fils publics. Voir [le fonctionnement et les validations](docs/event-collaboration.md).
+If both engines are installed, select one with `./scripts/setup.sh --engine podman` or `--engine docker`. For an existing `.env`, its configured socket always takes precedence.
 
-## VS Code prototype
+Setup installs the dependencies locked in `uv.lock`, creates a private `.env` and builds `the-lab-sandbox:local`. It **preserves existing `.env` and project data**, uses the container build cache on subsequent runs and makes no model calls. The first image build can take several minutes. It never copies your credentials or project data into the image.
 
-The local extension reuses the THELAB room with native Explorer, file editing and
-a host terminal. See [installation and usage](extensions/thelab-vscode/README.md).
-The controller must already be running; closing VS Code does not stop the team.
+### 3. Configure your model
+
+For Gemini, [create ADC](https://docs.cloud.google.com/docs/authentication/set-up-adc-local-dev-environment) with the Google Cloud CLI:
+
+```bash
+gcloud auth application-default login
+```
+
+Edit `.env` and set your own values:
+
+```dotenv
+LAB_PROVIDER=gemini
+LAB_GOOGLE_PROJECT=your-google-cloud-project
+LAB_GOOGLE_LOCATION=your-allowed-region
+LAB_MODEL=your-allowed-gemini-model-id
+```
+
+Use an exact model ID and region that your project permits. The presets are conveniences, not a guarantee of access. If your organization supplied an existing ADC file, skip login and set its **absolute path** in `.env`:
+
+```dotenv
+GOOGLE_APPLICATION_CREDENTIALS=/absolute/path/application_default_credentials.json
+```
+
+Otherwise leave that variable unset: the Google SDK finds your normal ADC. Credentials stay on the controller and are not mounted in project containers. `.env` is ignored by Git; do not paste credentials into project chat.
+
+Set `LAB_INPUT_USD_PER_MILLION` and `LAB_OUTPUT_USD_PER_MILLION` to your applicable model prices if you want estimated cost limits. Zero means **unknown**, not free. The initial project budget is USD 30, unlimited tokens and 5 GB of project storage; the UI lets you change these limits. Cost estimates do not replace your provider's billing controls.
+
+**Local-only alternative:** after setup, install one model:
+
+```bash
+.venv/bin/python scripts/install_local_models.py --model qwen3-coder
+```
+
+Then set `LAB_PROVIDER=local` and `LAB_LOCAL_MODEL=qwen3-coder` in `.env`. Gemini credentials are unnecessary for local-only use. This optional download is large; [the local-model guide](docs/local-models.md) covers hardware, other presets and limitations. There is no automatic cloud fallback.
+
+### 4. Check and start
+
+```bash
+.venv/bin/python scripts/doctor.py --sandbox --network
+./scripts/start.sh
+```
+
+Open **http://127.0.0.1:8001**. Keep this terminal open; `Ctrl-C` stops the controller. For another port: `./scripts/start.sh --port 8002`. The launcher always uses this checkout's configuration and environment, even when called from another directory.
+
+The diagnostic checks configuration, data-directory access, the image, a real sandbox command, shared files, Python/pip and HTTPS access to PyPI. It removes its temporary container and files. It makes **no model request** and does not prove that Vertex will permit your selected model. Without `--network`, the sandbox check does not contact PyPI; without `--sandbox`, no test container is started.
+
+In the UI, open the model settings and use **Test connection** before starting your first project. This makes a small real inference request; cloud providers may bill it. Then create a project and give the director your objective.
+
+## Everyday use
+
+- Write in the room to talk to the director. Use `@Name` for a specific agent, `@all` for the team, or click an agent for a direct conversation.
+- Choose each agent's model and thinking level on its card. Children inherit the parent's model. Gemini agents can work alongside one local model type per team.
+- Use **Activity** for command output, **Memory** for notes and archives, and **Decision graph / Timeline** to trace recorded exchanges, actions and results.
+- Attach files or ask agents to publish their results directly in chat. The explorer edits the actual project files.
+- To run generated code yourself, ask the director for an environment/install/launch script and execute it in your own terminal. There is no integrated host terminal.
+- Use **Stop / Resume** to pause and resume work explicitly. Typing “stop” is a message for the agent to interpret.
+
+See [the detailed user guide](docs/usage.md) for routing, collaboration, memory, execution and limits. The interface is in English; agents can converse in your language.
+
+## Data, updates and background operation
+
+Everything persistent lives under `data/` by default (`LAB_DATA_DIR` can set another path):
+
+| Location | Contents |
+| --- | --- |
+| `data/projects/<id>/` | Actual workspace, bind-mounted into the project container as `/project` |
+| `data/control.sqlite` | Messages, agents, events, state and memory index |
+| `data/history/`, `data/assets/`, `data/runtime/` | Context archives, original attachments and command logs |
+| `data/inference.json` | Saved model defaults, which override the corresponding `.env` values |
+| `data/local-inference/` | Optional model weights, engine and GPU server logs |
+| `data/backups/` | Backups made by storage migrations |
+
+Project deletion removes its operational data and files. SQLite returns free space progressively while the controller is idle. Separately retained backups still contain their historical copies.
+
+**Update:** pause active projects, stop the controller, back up `.env` and `data/`, then:
+
+```bash
+git pull --ff-only
+./scripts/setup.sh
+.venv/bin/python scripts/doctor.py --sandbox
+./scripts/start.sh
+```
+
+Rebuilding the image does not replace containers already used by existing projects; new projects use the rebuilt image. Do not delete old containers during active work.
+
+For background startup, backups, moving to another machine, SSH access and troubleshooting, see [Operations](docs/operations.md). The web server is intentionally loopback-only and has no multiuser authentication; use an SSH tunnel for remote access.
+
+## Development and validation
+
+```bash
+uv sync --locked --extra dev
+uv run --locked --extra dev ruff check src tests scripts/setup_install.py scripts/doctor.py
+uv run --locked --extra dev pytest -q -m 'not integration and not live'
+# Optional real-container suite, after configuring .env and building the image:
+LAB_CONTAINER_TESTS=1 uv run --locked --extra dev pytest tests/test_sandbox.py -q
+```
+
+Live-provider scripts under `scripts/check_*live*.py` make real inference requests and may incur costs; they are not part of installation. No provider success is simulated by the installer or diagnostic.
+
+Further reading: [architecture](docs/architecture.md), [memory](docs/memory.md), [collaboration events](docs/event-collaboration.md), [local inference](docs/local-models.md), [validation history](docs/validation.md). The VS Code extension is an experimental prototype, not required for the web application.

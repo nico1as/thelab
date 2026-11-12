@@ -10,7 +10,7 @@ from .inference_catalog import DEFAULT_LOCAL_PORT, DEFAULT_LOCAL_URL
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="LAB_", env_file=".env", extra="ignore")
     data_dir: Path = Path("data")
-    google_project: str = "prj-b3e6-atlantis-dev-dbfb"
+    google_project: str = ""
     google_location: str = "eu"
     credentials_file: Path | None = Field(
         default=None, validation_alias="GOOGLE_APPLICATION_CREDENTIALS"

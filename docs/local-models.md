@@ -1,6 +1,6 @@
 # Local GPU models and the model picker
 
-The RTX 5090 Laptop GPU has 24 GB of VRAM. Its driver works outside the restricted tool sandbox. THE LAB runs local inference on the controller's GPU; agent shell commands remain in their project containers.
+The reference machine used for the measurements below has an RTX 5090 Laptop GPU with 24 GB of VRAM. The bundled installer targets Linux x86-64 with NVIDIA CUDA; other platforms need a separately configured inference server. Its driver works outside the restricted tool sandbox. THE LAB runs local inference on the controller's GPU; agent shell commands remain in their project containers.
 
 ## Model choices
 
@@ -49,7 +49,7 @@ This integration is text-and-tools only. The model may support vision, but no vi
 ## Installation and verification
 
 ```bash
-cd /home/nico/_N/thelab/the-lab-io
+# From the root of your THELAB checkout:
 uv run --frozen python scripts/install_local_models.py
 # Controller starts the installed server through the UI.
 uv run --frozen python scripts/check_provider_live.py --provider local --model qwen3-coder
