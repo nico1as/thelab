@@ -28,3 +28,6 @@ For Ace updates also run `tests/acceptance/check_file_editor_browser.py`.
   TTF files are served locally, with no Google Fonts request. The pinned Google Fonts
   commit, download URLs and SHA-256 checksums are in `courier-prime/SOURCE.json`;
   its SIL Open Font License is in `courier-prime/OFL.txt`.
+
+The `../logo.svg` and `../logo-inverse.svg` wordmarks use Courier Prime Regular
+converted to vector paths, so they render consistently without loading a font.
