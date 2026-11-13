@@ -39,6 +39,12 @@ def identity(settings):
     return f"{settings.provider}:{settings.active_model}"
 
 
+def summary_output_tokens(settings, agent):
+    """Use a persisted recovery allowance within the user's response limit."""
+    ceiling = settings.local_output_tokens if settings.provider == 'local' else settings.model_output_tokens
+    return min(agent.get('summary_output_limit') or 2500, ceiling)
+
+
 def cache_key(settings):
     return json.dumps(selection(settings), sort_keys=True)
 

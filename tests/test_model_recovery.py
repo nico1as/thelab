@@ -6,6 +6,7 @@ import time
 import pytest
 from google.genai import types
 
+from the_lab.agent_inference import summary_output_tokens
 from the_lab.config import Settings
 from the_lab.model import ModelResponseError, recovery_contents, response_status
 from the_lab.runtime import Runtime
@@ -153,20 +154,45 @@ async def test_truncated_summary_increases_persisted_limit_without_replacing_his
     incident.diagnostic.update(stage="summary", max_output_tokens=3500)
     r.defer_model_response(a["id"], incident)
     assert r.store.get(a["id"])["summary_output_limit"] == 7000
+    assert summary_output_tokens(r.agent_settings(a), r.store.get(a['id'])) == 7000
+    assert 'next summary allows 7,000' in r.store.get(a['id'])['activity']
     assert r.store.get(a["id"])["history"] == history
     restored = Runtime(r.s)
     try:
         assert restored.store.get(a["id"])["summary_output_limit"] == 7000
+        assert summary_output_tokens(restored.agent_settings(a), restored.store.get(a['id'])) == 7000
         assert restored.store.get(a["id"])["history"] == history
     finally:
         await restored.close()
     # Ceiling growth is bounded even across repeated recovery rounds.
     incident.diagnostic["max_output_tokens"] = 65536
     r.defer_model_response(a["id"], incident)
-    assert r.store.get(a["id"])["summary_output_limit"] == 65536
+    assert r.store.get(a["id"])["summary_output_limit"] == r.agent_settings(a).model_output_tokens
+    assert r.store.get(a['id'])['status'] == 'paused'
+    assert r.store.get(a['id'])['retry_at'] is None
+    assert 'increase the model response limit' in r.store.get(a['id'])['activity']
     # A complete, human-authored checkpoint exercises the persistence reset.
     r.save_compaction(r.store.get(a["id"]), "Mission and evidence retained.", [])
     assert r.store.get(a["id"])["summary_output_limit"] is None
+
+
+@pytest.mark.parametrize('provider', ['gemini', 'anthropic_vertex', 'local'])
+def test_summary_recovery_stops_at_actual_response_cap(team, provider):
+    r, p, a = team
+    history = r.store.get(a['id'])['history']
+    r.set_agent_inference(a['id'], {'provider': provider, 'google_project': 'test-project',
+        'model': 'claude-sonnet-5-5' if provider == 'anthropic_vertex' else 'gemini-3.7-flash',
+        'model_output_tokens': 4096, 'local_output_tokens': 4096})
+    incident = unusable('MAX_TOKENS')
+    incident.diagnostic.update(stage='summary', max_output_tokens=2500, attempt=1)
+    r.defer_model_response(a['id'], incident)
+    assert summary_output_tokens(r.agent_settings(a['id']), r.store.get(a['id'])) == 4096
+    assert r.store.get(a['id'])['status'] == 'recovering'
+    incident.diagnostic['max_output_tokens'] = 4096
+    r.defer_model_response(a['id'], incident)
+    assert r.store.get(a['id'])['status'] == 'paused'
+    assert r.store.get(a['id'])['retry_at'] is None
+    assert r.store.get(a['id'])['history'] == history
 
 
 def test_repair_notice_preserves_stop_and_does_not_fabricate_model_history():

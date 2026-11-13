@@ -1141,8 +1141,7 @@ class Runtime:
                     # router's actual configured window is known even before load.
                     if self.local_server and settings.local_base_url.rstrip('/') == self.local_server.base_url:
                         window = min(window, 32768)
-        output = min(2500, a.get("summary_output_limit") or 2500,
-                     settings.local_output_tokens if settings.provider == "local" else settings.model_output_tokens)
+        output = agent_inference.summary_output_tokens(settings, a)
         human, mission = self.human_reference(a), self.mission_reference(a)
         reference_bytes = len(json.dumps({"human": human, "mission": mission}).encode())
         # One byte per token is deliberately conservative. Leave room for both
@@ -1447,16 +1446,30 @@ class Runtime:
         delay = min(30 * 2 ** min(failures - 1, 4), 300)
         retry_at = time.time() + delay if retryable else None
         summary_limit = a.get("summary_output_limit")
+        detail = ""
         if exc.diagnostic.get("stage") == "summary" and exc.diagnostic["finish_reason"] == "MAX_TOKENS":
             # Persist the larger ceiling across recovery/restart; never install a truncated handoff.
-            summary_limit = min(65536, exc.diagnostic["max_output_tokens"] * 2)
+            previous_limit = exc.diagnostic["max_output_tokens"]
+            summary_limit = agent_inference.summary_output_tokens(
+                self.agent_settings(aid), {"summary_output_limit": previous_limit * 2})
+            detail = f"Summary exceeded {previous_limit:,} output tokens"
+            if summary_limit > previous_limit:
+                detail += f"; next summary allows {summary_limit:,}"
+            else:
+                # The configured response cap is a human limit. Repeating the
+                # same truncated request cannot increase it or repair the handoff.
+                retryable = False
+                retry_at = None
+                detail += "; increase the model response limit, then resume. Original history preserved"
         activity = (
-            f"{self.agent_settings(aid).active_model}: automatic recovery in {delay}s; work preserved"
+            f"{self.agent_settings(aid).active_model}: " + (detail + ". " if detail else "")
+            + f"automatic recovery in {delay}s; work preserved"
             if retryable
-            else "The model blocked the response; review the request"
+            else detail or "The model blocked the response; review the request"
         )
         if exhausted and exc.diagnostic["retryable"]:
-            activity = (f"Provider recovery paused after {attempts} attempts; work preserved. "
+            activity = ((detail + ". " if detail else "")
+                        + f"Provider recovery paused after {attempts} attempts; work preserved. "
                         "Review the model or request, then resume")
         self.update_agent(
             aid,
