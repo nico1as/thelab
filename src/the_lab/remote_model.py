@@ -164,11 +164,12 @@ class RemoteModel(ToolModel):
     async def request(self, messages, *, tools=False, limit=None):
         body = self.request_body(messages, tools=tools, limit=limit)
         path = '/responses' if self.s.provider == 'openai' else '/messages'
-        response = await self.client.post(self.base_url + path, json=body)
+        response = await self.post(path, body)
         if response.is_error:
             try:
                 message = response.json().get('error', {}).get('message', '')
-                message = str(message).replace(api_key(self.s), '[redacted]')[:1000]
+                secret = response.request.headers.get('Authorization', '').removeprefix('Bearer ')
+                message = str(message).replace(secret, '[redacted]')[:1000] if secret else str(message)[:1000]
             except (ValueError, AttributeError):
                 message = ''
             raise httpx.HTTPStatusError(f'{self.label} HTTP {response.status_code}: {message or "Request rejected"}',
@@ -179,6 +180,9 @@ class RemoteModel(ToolModel):
             reply = {}
         return normalize_reply(reply, self.s.provider, self.s.model)
 
+    async def post(self, path, body):
+        return await self.client.post(self.base_url + path, json=body)
+
     async def context_usage(self, history, context):
         body = self.request_body(self.messages(recovery_contents(history), context), tools=True)
         if self.s.provider == 'openai':
@@ -188,7 +192,7 @@ class RemoteModel(ToolModel):
             payload = {k: v for k, v in body.items() if k not in {'max_tokens', 'output_config'}}
             path = '/messages/count_tokens'
         try:
-            response = await self.client.post(self.base_url + path, json=payload)
+            response = await self.post(path, payload)
             response.raise_for_status()
             count = int(response.json()['input_tokens'])
             method = self.label + ' input token count (instructions, tools, history)'

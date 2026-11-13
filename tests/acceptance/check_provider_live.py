@@ -2,6 +2,7 @@
 
 python tests/acceptance/check_provider_live.py --provider gemini --model gemini-3.7-flash --region eu
 python tests/acceptance/check_provider_live.py --provider local --model qwen3-coder
+python tests/acceptance/check_provider_live.py --provider anthropic_vertex --model claude-sonnet-5-5 --region eu
 """
 import argparse
 import asyncio
@@ -9,19 +10,21 @@ import json
 import tempfile
 from pathlib import Path
 
-from the_lab.config import Settings
+from the_lab.inference_settings import load_configuration
 from the_lab.runtime import Runtime, content
 
 
 async def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--provider', choices=['gemini', 'local'], required=True)
+    parser.add_argument('--provider', choices=['gemini', 'local', 'anthropic_vertex'], required=True)
     parser.add_argument('--model', required=True)
     parser.add_argument('--region', default='eu')
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix='thelab-provider-') as directory:
-        config = Settings(data_dir=Path(directory), provider=args.provider, model=args.model,
-                          local_model=args.model, google_location=args.region)
+        config = load_configuration().reconfigured({
+            'data_dir': Path(directory), 'provider': args.provider, 'model': args.model,
+            'local_model': args.model, 'google_location': args.region,
+            'thinking_level': 'auto', 'model_output_tokens': 2048})
         r = Runtime(config)
         r.closing = True  # tool contract only, never auto-schedule agents
         p = r.project('Provider acceptance', '')

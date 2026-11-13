@@ -192,8 +192,9 @@ def create_app(settings=None):
         if not runtime.inference_gate.is_set() or any(not t.done() for t in runtime.tasks.values()):
             raise HTTPException(409, "Pause working agents before testing another model")
         candidate = runtime.s.reconfigured(body.model_dump(exclude_unset=True))
-        provider = make_provider(candidate)
+        provider = None
         try:
+            provider = make_provider(candidate)
             if candidate.provider == "local":
                 result = await local_probe(candidate, provider)
                 answer = result.get("choices", [{}])[0].get("message", {}).get("content")
@@ -216,7 +217,8 @@ def create_app(settings=None):
         except Exception as exc:
             return {"ok": False, "model": candidate.active_model, "error": str(exc)}
         finally:
-            await provider.close()
+            if provider is not None:
+                await provider.close()
 
     @app.put("/api/inference")
     async def configure_inference(body: InferenceSettings):

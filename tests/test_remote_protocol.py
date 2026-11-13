@@ -10,7 +10,7 @@ from the_lab.provider_loop import decode_reply
 from the_lab.remote_model import RemoteModel, normalize_reply, replay
 
 
-@pytest.mark.parametrize('provider', ['openai', 'anthropic'])
+@pytest.mark.parametrize('provider', ['openai', 'anthropic', 'anthropic_vertex'])
 def test_tool_ids_native_reasoning_and_results_survive_exact_replay(provider):
     if provider == 'openai':
         items = [{'type': 'reasoning', 'id': 'rs_1', 'summary': [], 'encrypted_content': 'opaque-state'},
@@ -46,7 +46,7 @@ def test_tool_ids_native_reasoning_and_results_survive_exact_replay(provider):
         replay(history[:-1], provider, 'chosen-model')
 
 
-@pytest.mark.parametrize('provider', ['openai', 'anthropic'])
+@pytest.mark.parametrize('provider', ['openai', 'anthropic', 'anthropic_vertex'])
 @pytest.mark.parametrize('wire', [None, [], 'bad', {}, {'output': [None], 'content': [None]},
     {'output': [{'type': 'message', 'content': 123}]},
     {'content': [{'type': 'text', 'text': {'wrong': 'shape'}}]}])

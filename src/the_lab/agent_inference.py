@@ -4,6 +4,7 @@ import json
 
 from .local_model import local_url
 from .model import thinking_config
+from .vertex_claude import vertex_base_url
 
 FIELDS = (
     "provider", "model", "thinking_level", "google_project", "google_location",
@@ -29,6 +30,8 @@ def configured(defaults, values):
         local_url(settings.local_base_url)
     elif settings.provider in {'gemini', 'gemini_api'}:
         thinking_config(settings)
+    elif settings.provider == 'anthropic_vertex':
+        vertex_base_url(settings)
     return settings
 
 

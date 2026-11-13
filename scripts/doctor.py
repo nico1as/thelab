@@ -117,10 +117,10 @@ def main():
 
     if not configured(settings):
         print('INFO  Model setup pending. Start THELAB and open Models & connections; no .env editing required.')
-    elif settings.provider == 'gemini':
+    elif settings.provider in {'gemini', 'anthropic_vertex'}:
         def cloud():
             if not settings.google_project.strip():
-                raise RuntimeError('Set LAB_GOOGLE_PROJECT in .env to your Vertex AI project')
+                raise RuntimeError('Set the target Vertex AI project in Models & connections')
             scopes = ['https://www.googleapis.com/auth/cloud-platform']
             try:
                 if settings.credentials_file:
@@ -130,7 +130,7 @@ def main():
             except Exception as exc:
                 raise RuntimeError('ADC could not be loaded. Run gcloud auth application-default login '
                                    'or set GOOGLE_APPLICATION_CREDENTIALS to an accessible ADC file.') from exc
-        check('Gemini project and ADC configuration (no inference)', cloud)
+        check('Vertex project and ADC configuration (no inference)', cloud)
         print('INFO  Model access, region policy and quotas require Test connection in the UI; '
               'that check makes a small billed request.')
         if not settings.input_usd_per_million or not settings.output_usd_per_million:

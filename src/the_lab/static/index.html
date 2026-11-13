@@ -85,7 +85,7 @@
 <p id="local-server-status" class="muted" role="status"></p>
 <form id="inference-form">
 <details id="inference-advanced"><summary>Advanced · model ID, endpoint and limits</summary>
-<label>Inference provider<select name="provider"><option value="gemini_api">Gemini · API key</option><option value="openai">OpenAI</option><option value="anthropic">Claude · Anthropic</option><option value="gemini">Gemini · Vertex AI</option><option value="local">Local · compatible server</option></select></label>
+<label>Inference provider<select name="provider"><option value="gemini_api">Gemini · API key</option><option value="openai">OpenAI</option><option value="anthropic">Claude · Anthropic</option><option value="anthropic_vertex">Claude · Vertex AI</option><option value="gemini">Gemini · Vertex AI</option><option value="local">Local · compatible server</option></select></label>
 <label>Cloud thinking<select name="thinking_level"><option value="auto">Auto</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label>
 <label>Cloud model<input name="model" required maxlength="120"></label>
 <label>Vertex project<input name="google_project" maxlength="120"></label>
@@ -112,7 +112,7 @@
 <div class="dialog-top"><span class="eyebrow">WORKSPACE CONNECTIONS</span><button type="button" class="icon-button" data-close aria-label="Close connections">×</button></div>
 <h2 id="connections-title">Connect a model.</h2>
 <p class="muted">Choose a provider and a default model for new projects. Existing agents keep their selection.</p>
-<label>Provider<select id="connection-provider"><option value="gemini_api">Gemini · API key</option><option value="openai">OpenAI</option><option value="anthropic">Claude · Anthropic</option><option value="gemini">Gemini · Vertex AI</option><option value="local">Local · compatible server</option></select></label>
+<label>Provider<select id="connection-provider"><option value="gemini_api">Gemini · API key</option><option value="openai">OpenAI</option><option value="anthropic">Claude · Anthropic</option><option value="anthropic_vertex">Claude · Vertex AI</option><option value="gemini">Gemini · Vertex AI</option><option value="local">Local · compatible server</option></select></label>
 <p id="connection-saved" class="muted"></p>
 <div id="connection-key-fields"><label>API key<input id="connection-key" type="password" autocomplete="new-password" spellcheck="false" maxlength="8192" placeholder="Paste your provider API key"></label></div>
 <div id="connection-vertex-fields" hidden>

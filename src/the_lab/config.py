@@ -15,7 +15,7 @@ class Settings(BaseSettings):
     credentials_file: Path | None = Field(
         default=None, validation_alias="GOOGLE_APPLICATION_CREDENTIALS"
     )
-    provider: Literal["gemini", "gemini_api", "openai", "anthropic", "local"] = "gemini"
+    provider: Literal["gemini", "gemini_api", "openai", "anthropic", "anthropic_vertex", "local"] = "gemini"
     gemini_api_key: SecretStr | None = Field(default=None, exclude=True, repr=False,
         validation_alias=AliasChoices("GEMINI_API_KEY", "GOOGLE_API_KEY"))
     openai_api_key: SecretStr | None = Field(default=None, exclude=True, repr=False,

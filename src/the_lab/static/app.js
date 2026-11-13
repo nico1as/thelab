@@ -822,7 +822,8 @@ function agentModelLabel(a) {
     const config = a?.inference;
     if (!config) return 'Choose model';
     const model = config.provider === 'local' ? config.local_model : config.model;
-    const preset = state.modelCatalog?.presets.find(p => p.id === model);
+    const preset = state.modelCatalog?.presets.find(p => p.settings.provider === config.provider &&
+        (p.settings.model || p.settings.local_model) === model);
     const thinking = config.provider === 'local' ? (config.local_thinking ? 'on' : 'off') : config.thinking_level || 'auto';
     return `${preset?.label || model} · ${thinkingLabels[thinking]?.split(' · ')[0] || thinking}${a.inference_pending ? ' · change pending' : ''}`;
 }
@@ -857,7 +858,7 @@ function renderCustomModel(config) {
         ['local_output_tokens','Local response limit · tokens','number'],['model_output_tokens','Cloud response limit · tokens','number'],
         ['input_usd_per_million','Cloud input · USD / million tokens','number'],['output_usd_per_million','Cloud output · USD / million tokens','number']
     ];
-    $('#quick-custom-fields').innerHTML = `<label>Provider<select id="custom-provider"><option value="gemini_api">Gemini · API key</option><option value="openai">OpenAI</option><option value="anthropic">Claude · Anthropic</option><option value="gemini">Gemini · Vertex AI</option><option value="local">Local · compatible server</option></select></label>` + fields.map(([key,label,type]) => `<label>${label}<input data-custom-model="${key}" type="${type}" ${type === 'number' ? 'min="0" step="any"' : ''} value="${esc(config[key] ?? '')}"></label>`).join('') + '<p class="muted">The selected provider must support this model and context capacity. There is no automatic fallback.</p>';
+    $('#quick-custom-fields').innerHTML = `<label>Provider<select id="custom-provider"><option value="gemini_api">Gemini · API key</option><option value="openai">OpenAI</option><option value="anthropic">Claude · Anthropic</option><option value="anthropic_vertex">Claude · Vertex AI</option><option value="gemini">Gemini · Vertex AI</option><option value="local">Local · compatible server</option></select></label>` + fields.map(([key,label,type]) => `<label>${label}<input data-custom-model="${key}" type="${type}" ${type === 'number' ? 'min="0" step="any"' : ''} value="${esc(config[key] ?? '')}"></label>`).join('') + '<p class="muted">The selected provider must support this model and context capacity. There is no automatic fallback.</p>';
     $('#custom-provider').value = config.provider;
     $('#custom-provider').onchange = () => populateThinking();
 }

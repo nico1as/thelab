@@ -12,12 +12,12 @@ from .inference_catalog import PRESETS
 from .inference_settings import InferenceSettings
 
 LABELS = {'gemini_api': 'Gemini · API key', 'openai': 'OpenAI', 'anthropic': 'Claude · Anthropic',
-          'gemini': 'Gemini · Vertex AI', 'local': 'Local model'}
+          'anthropic_vertex': 'Claude · Vertex AI', 'gemini': 'Gemini · Vertex AI', 'local': 'Local model'}
 
 
 class ConnectionDraft(BaseModel):
     model_config = ConfigDict(extra='forbid')
-    provider: Literal['gemini', 'gemini_api', 'openai', 'anthropic', 'local']
+    provider: Literal['gemini', 'gemini_api', 'openai', 'anthropic', 'anthropic_vertex', 'local']
     model: str = Field(min_length=1, max_length=120)
     api_key: SecretStr | None = None
     google_project: str = Field(default='', max_length=120)
@@ -60,7 +60,7 @@ def install_connections(app, runtime, apply_inference):
             values = InferenceSettings.model_validate(runtime.s.model_dump()).model_dump()
             changed = draft.provider != runtime.s.provider or draft.model != runtime.s.active_model
             values.update(provider=draft.provider)
-            if draft.provider == 'gemini':
+            if draft.provider in {'gemini', 'anthropic_vertex'}:
                 values.update(google_project=draft.google_project.strip(), google_location=draft.google_location)
                 if not values['google_project']:
                     raise HTTPException(400, 'Vertex AI needs a target Google Cloud project')
@@ -72,7 +72,7 @@ def install_connections(app, runtime, apply_inference):
                     and p['settings'].get('model', p['settings'].get('local_model')) == draft.model), None)
                 if preset:
                     values.update(preset['settings'])
-                    if draft.provider == 'gemini':
+                    if draft.provider in {'gemini', 'anthropic_vertex'}:
                         values['google_location'] = draft.google_location
             if draft.provider == 'local' and draft.local_base_url:
                 values['local_base_url'] = draft.local_base_url
@@ -80,7 +80,7 @@ def install_connections(app, runtime, apply_inference):
             agent_inference.configured(runtime.s, {k: v for k, v in candidate.model_dump().items()
                                                    if k in agent_inference.FIELDS})
             if draft.adc is not None:
-                if draft.provider != 'gemini':
+                if draft.provider not in {'gemini', 'anthropic_vertex'}:
                     raise HTTPException(400, 'ADC files are only used by Vertex AI')
                 save_adc(runtime.s, draft.adc)
             if draft.api_key and draft.api_key.get_secret_value():

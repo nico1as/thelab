@@ -45,6 +45,8 @@ Open **http://127.0.0.1:8001**. In **Models & connections**, choose Gemini, Open
 
 Model, thinking, context and estimated pricing defaults are supplied by THELAB and remain editable in the UI. Credentials stay on the controller, outside agent workspaces. Saving a cloud connection makes no inference request; **Save & test** makes a small billable request. Existing Vertex `.env` configurations continue to work.
 
+**Claude on Vertex AI:** Sonnet 5.5 and Opus 4.6 (1M context) can reuse your Google ADC alongside Gemini. Choose **Claude · Vertex AI**; access depends on your Google project and endpoint. No Claude Code installation is required. See [setup](docs/installation.md#claude-on-vertex-ai).
+
 OpenAI and Claude adapters currently support text and THELAB tools; native media analysis and grounded search are available through Gemini. See [provider setup and limitations](docs/installation.md#models--connections).
 
 For a container/network diagnostic without model generation:

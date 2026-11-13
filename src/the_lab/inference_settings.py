@@ -10,7 +10,7 @@ from .credentials import with_credentials
 
 
 class InferenceSettings(BaseModel):
-    provider: Literal["gemini", "gemini_api", "openai", "anthropic", "local"] = "gemini"
+    provider: Literal["gemini", "gemini_api", "openai", "anthropic", "anthropic_vertex", "local"] = "gemini"
     model: str = Field(default="gemini-3.7-flash", min_length=1, max_length=120)
     google_project: str = ""
     model_output_tokens: int = Field(default=16384, ge=1024, le=65536)

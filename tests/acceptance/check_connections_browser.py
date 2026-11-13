@@ -68,6 +68,19 @@ async def main():
                         }).encode()})
                     await expect(page.locator('#connection-project')).to_have_value('suggested-project')
                     await expect(page.locator('#connection-result')).to_contain_text('quota project may differ')
+                    await page.click('#connection-save')
+                    await expect(page.locator('#connection-result')).to_contain_text('Settings saved')
+                    await page.select_option('#connection-provider', 'anthropic_vertex')
+                    await expect(page.locator('#connection-key-fields')).to_be_hidden()
+                    await expect(page.locator('#connection-vertex-fields')).to_be_visible()
+                    await expect(page.locator('#connection-model')).to_have_value('claude-sonnet-5-5')
+                    await expect(page.locator('#connection-saved')).to_contain_text('Connection settings found')
+                    await page.fill('#connection-model', 'claude-opus-4-6')
+                    await page.click('#connection-save')
+                    await expect(page.locator('#connection-result')).to_contain_text('Settings saved')
+                    saved = await (await page.request.get(origin + '/api/inference')).json()
+                    assert saved['provider'] == 'anthropic_vertex' and saved['context_window_tokens'] == 1000000
+                    await page.screenshot(path=str(artifact / 'claude-vertex.png'))
                     await page.select_option('#connection-provider', 'local')
                     await expect(page.locator('#connection-local-fields')).to_be_visible()
                     await expect(page.locator('#connection-vertex-fields')).to_be_hidden()
@@ -81,6 +94,7 @@ async def main():
                     assert not errors and not failures, {'errors': errors, 'failures': failures}
                     report = {'first_launch': True, 'save_without_generation': True, 'secret_not_returned': True,
                               'reload_without_wizard': True, 'adc_project_suggestion': True,
+                              'claude_vertex_reuses_adc': True, 'vertex_1m_context': True,
                               'desktop_mobile': True, 'model_calls': 0}
                     (artifact / 'report.json').write_text(json.dumps(report, indent=2))
                     print(json.dumps(report))

@@ -36,7 +36,8 @@ The first launch opens the connection screen. It remains available at the bottom
 | Gemini API | An AI Studio API key and model | Text, THELAB tools, supported native media and grounded search |
 | OpenAI | An OpenAI API key and model | Text and THELAB tools through Responses API |
 | Claude | An Anthropic API key and model | Text and THELAB tools through Messages API |
-| Vertex AI | An ADC JSON file, target Google project, allowed region and model | Gemini's existing text, tools, media and search adapter |
+| Gemini · Vertex AI | An ADC JSON file, target Google project, allowed region and model | Text, THELAB tools, supported native media and grounded search |
+| Claude · Vertex AI | The same Google ADC, target project and an allowed Claude model/endpoint | Text and THELAB tools; native media/search not yet enabled |
 | Local | A reachable compatible server URL and served model alias | Existing local text/tool adapter; capabilities depend on the model |
 
 Choose **Save connection**, or **Save & test** to make a small real inference request. Testing sends only a short probe, no project history, and executes no tools. An unconfigured provider does not prevent the controller from starting. No provider is used as an automatic fallback.
@@ -52,6 +53,37 @@ API subscriptions for consumer chat applications are not API credentials. Use a 
 **Storage and existing installations:** public defaults live in `data/inference.json` (`/data/inference.json` in Compose); private keys and uploaded ADC live in `data/credentials/`. Keys are stored in files with owner-only permissions on Linux, never returned by the API or mounted into agent containers. This is filesystem protection, not encryption at rest. Protect your data volume and backups. Leave a key blank to keep it; enter a new key to replace it. Pause working agents before changing connections.
 
 Existing `.env` values remain supported. Saved UI settings override only the public fields they contain, so old files without a Google project preserve the existing environment setting. Saved UI credentials take precedence over environment credentials. Old Compose installs can keep `.secrets/application_default_credentials.json`; uploads use the data volume instead. Google project/region values are preserved when selecting a different default provider. Existing agents retain their models; change an individual agent on its card.
+
+### Claude on Vertex AI
+
+Choose **Claude · Vertex AI** in **Models & connections**. Reuse the Google ADC already
+configured for Gemini, or upload an ADC file; no Anthropic API key or Claude Code
+installation/subscription is used. Confirm your target project and endpoint, then
+choose `claude-sonnet-5-5` or `claude-opus-4-6` and use **Save & test**.
+
+Both presets have a **1,000,000-token context budget**, with 16,384 tokens reserved
+for the response within that budget. Thinking is Auto by default; Low, Medium and
+High are also available. Select these presets on an agent's model picker to mix
+Claude and Gemini in one team. Existing agents keep their previous selections.
+
+The presets use the **eu multi-region endpoint** (`aiplatform.eu.rep.googleapis.com`).
+Sonnet 5.5 supports `eu`, `us` and `global`, not single-region endpoints such as
+`europe-west4`. Opus 4.6 can also use a supported single region. THELAB never retries
+against another region or provider automatically. Standard EU input/output estimates
+are $2.20/$11 per million tokens for Sonnet and $5.50/$27.50 for Opus; these are estimates,
+not a billing guarantee. Review pricing if you change endpoints.
+
+Google Cloud must enable the model for your project and grant the caller
+`aiplatform.endpoints.predict`. Organization allowlists may need
+`publishers/anthropic/models/claude-sonnet-5-5:predict`,
+`publishers/anthropic/models/claude-opus-4-6:predict` and
+`publishers/anthropic/models/count-tokens:predict`.
+If token counting is unavailable, THELAB uses its existing conservative text estimate;
+it does not silently drop history. A configured ADC file alone does not prove model access.
+
+References: [Claude on Google Cloud](https://platform.claude.com/docs/en/build-with-claude/claude-models-on-google-cloud/google-managed),
+[token counting and organization policy](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/partner-models/claude/count-tokens),
+[Vertex list prices](https://assets.claude.com/a04aca860a54b7323e33f449706e9b43680e1346.pdf).
 
 ### Optional diagnostics and infrastructure settings
 

@@ -14,11 +14,11 @@
     function selectProvider() {
         const provider = el('connection-provider').value;
         const configured = snapshot.providers.find(p => p.id === provider)?.configured;
-        el('connection-key-fields').hidden = ['gemini','local'].includes(provider);
-        el('connection-vertex-fields').hidden = provider !== 'gemini';
+        el('connection-key-fields').hidden = ['gemini','anthropic_vertex','local'].includes(provider);
+        el('connection-vertex-fields').hidden = !['gemini','anthropic_vertex'].includes(provider);
         el('connection-local-fields').hidden = provider !== 'local';
-        el('connection-project').required = provider === 'gemini';
-        el('connection-region').required = provider === 'gemini';
+        el('connection-project').required = ['gemini','anthropic_vertex'].includes(provider);
+        el('connection-region').required = ['gemini','anthropic_vertex'].includes(provider);
         el('connection-url').required = provider === 'local';
         el('connection-key').value = '';
         el('connection-key').placeholder = configured ? 'Already configured · leave empty to keep' : 'Paste your provider API key';
@@ -63,8 +63,8 @@
         try {
             const provider = el('connection-provider').value;
             const body = {provider, model: el('connection-model').value.trim()};
-            if (!['gemini','local'].includes(provider) && el('connection-key').value.trim()) body.api_key = el('connection-key').value.trim();
-            if (provider === 'gemini') Object.assign(body, {
+            if (!['gemini','anthropic_vertex','local'].includes(provider) && el('connection-key').value.trim()) body.api_key = el('connection-key').value.trim();
+            if (['gemini','anthropic_vertex'].includes(provider)) Object.assign(body, {
                 google_project: el('connection-project').value.trim(), google_location: el('connection-region').value.trim(), adc
             });
             if (provider === 'local') body.local_base_url = el('connection-url').value.trim();
