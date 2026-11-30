@@ -1,7 +1,7 @@
 """Named presets and a single, controller-owned llama.cpp router.
 
 Weights stay outside project sandboxes. The router keeps at most one model in VRAM.
-No downloads, arbitrary executables or shell arguments are accepted from the API.
+Only verified installer artifacts are accepted by the managed router.
 """
 
 import asyncio
@@ -14,6 +14,8 @@ import subprocess
 from pathlib import Path
 
 import httpx
+
+from .local_artifacts import catalog as local_catalog
 
 DEFAULT_LOCAL_PORT = 18080
 DEFAULT_LOCAL_URL = f"http://127.0.0.1:{DEFAULT_LOCAL_PORT}/v1"
@@ -89,49 +91,18 @@ PRESETS = [
             "output_usd_per_million": 10,
         },
     },
-    {
-        "id": "qwen3.8-27b",
-        "thinking": ["off", "on"],
-        "label": "Qwen3.8 27B · Q4",
-        "description": "Local · newer general/coding candidate · 16.5 GB weights · text tools",
-        "settings": {
-            "provider": "local",
-            "local_model": "qwen3.8-27b",
-            "local_base_url": DEFAULT_LOCAL_URL,
-            "local_context_tokens": 32768,
-            "local_output_tokens": 8192,
-            "local_thinking": True,
-        },
-    },
-    {
-        "id": "qwen3-coder",
-        "thinking": ["off"],
-        "label": "Qwen3-Coder 30B-A3B · Q4_K_M",
-        "description": "Local · coding-focused MoE · 18.6 GB weights · text tools",
-        "settings": {
-            "provider": "local",
-            "local_model": "qwen3-coder",
-            "local_base_url": DEFAULT_LOCAL_URL,
-            "local_context_tokens": 32768,
-            "local_output_tokens": 4096,
-            "local_thinking": False,
-        },
-    },
-    {
-        "id": "gemma4-31b",
-        "thinking": ["off", "on"],
-        "label": "Gemma 4 31B · Q4_0",
-        "description": "Local · Google dense model · 18 GB weights · text tools",
-        "settings": {
-            "provider": "local",
-            "local_model": "gemma4-31b",
-            "local_base_url": DEFAULT_LOCAL_URL,
-            "local_context_tokens": 32768,
-            "local_output_tokens": 4096,
-            "local_thinking": False,
-        },
-    },
+
 ]
+
+for item in local_catalog():
+    PRESETS.append({
+        'id': item['id'], 'label': item['label'], 'description': item['description'],
+        'thinking': ['off'] if item['id'] == 'qwen3-coder' else ['off', 'on'],
+        'settings': dict(provider='local', local_model=item['id'], local_base_url=DEFAULT_LOCAL_URL,
+                         local_context_tokens=32768, local_output_tokens=8192 if item['id'] == 'qwen3.8-27b' else 4096,
+                         local_thinking=item['id'] == 'qwen3.8-27b',
+                         local_vision=False),
+    })
 
 
 class LocalServer:
@@ -157,11 +128,18 @@ class LocalServer:
     def catalog(self):
         installed = self.installed()
         return [
-            {**p, "settings": {**p["settings"], **({"local_base_url": self.base_url}
+            {**p, "settings": {**p["settings"], **({"local_base_url": self.base_url,
+                "local_vision": self.has_vision(p["id"])}
                 if p["settings"]["provider"] == "local" else {})},
              "installed": p["id"] in installed if p["settings"]["provider"] == "local" else None}
             for p in PRESETS
         ]
+
+    def has_vision(self, ident):
+        projector = self.installed().get(ident, {}).get('projector', {})
+        path = Path(projector.get('path', '')).resolve()
+        return (path.is_relative_to(self.root / 'models') and path.is_file()
+                and path.stat().st_size == projector.get('size'))
 
     def command(self):
         manifest = self.manifest()
@@ -173,6 +151,7 @@ class LocalServer:
             "[*]",
             "ctx-size = 32768",
             "parallel = 1",
+            "image-max-tokens = 4096",
             "n-gpu-layers = auto",
             "fit = on",
             "jinja = true",
@@ -190,6 +169,14 @@ class LocalServer:
             ):
                 raise ValueError("Invalid installed model path/alias")
             lines += [f"[{alias}]", f"model = {path}"]
+            if alias == 'gemma4-31b':
+                lines += ['cache-type-k = q8_0', 'cache-type-v = q8_0',
+                          'batch-size = 256', 'ubatch-size = 128']
+            if self.has_vision(alias):
+                projector = Path(item['projector']['path']).resolve()
+                if '\n' in str(projector):
+                    raise ValueError('Invalid projector path')
+                lines.append(f'mmproj = {projector}')
         preset = self.root / "models.ini"
         preset.write_text("\n".join(lines) + "\n")
         library_dirs = sorted({str(p.parent) for p in (self.root / "engine").rglob("*.so*")})

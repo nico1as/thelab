@@ -24,6 +24,7 @@ class ConnectionDraft(BaseModel):
     google_location: str = Field(default='eu', min_length=1, max_length=60)
     adc: dict | None = None
     local_base_url: str | None = None
+    local_vision: bool = False
 
 
 def status(settings):
@@ -76,6 +77,8 @@ def install_connections(app, runtime, apply_inference):
                         values['google_location'] = draft.google_location
             if draft.provider == 'local' and draft.local_base_url:
                 values['local_base_url'] = draft.local_base_url
+            if draft.provider == 'local':
+                values['local_vision'] = draft.local_vision
             candidate = InferenceSettings.model_validate(values)
             agent_inference.configured(runtime.s, {k: v for k, v in candidate.model_dump().items()
                                                    if k in agent_inference.FIELDS})

@@ -5,6 +5,7 @@ The persisted history format remains shared with the existing tool loop.
 """
 
 import asyncio
+import base64
 import copy
 import ipaddress
 import json
@@ -12,6 +13,8 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from . import local_auth
+from .assets import attachment_bytes, capability
 from .communication import action_tools
 from .context_window import ContextUsage
 from .model import SYSTEM, TOOLS, recovery_contents
@@ -36,20 +39,31 @@ def local_url(value):
     return value.rstrip("/")
 
 
-def chat_history(history):
+def chat_history(history, settings=None, *, hydrate_images=True):
     """Project complete tool rounds; signatures stay in storage, never in local prompts."""
     messages, pending = [], []
     sequence = 0
     for turn in history:
         parts = turn.get("parts", [])
         texts = [p["text"] for p in parts if p.get("text") and not p.get("thought")]
+        images = []
         for part in parts:
-            if part.get("_asset"):
-                texts.append(
-                    f"Attachment {part['_asset']['id']}: the current local adapter accepts text only. "
-                    "Its image/audio/video/PDF bytes were not provided to this model. "
-                    "Do not claim native analysis; the preserved file is still available."
-                )
+            reference = part.get('_asset')
+            if not reference:
+                continue
+            cap = capability(reference, settings) if settings else {'supported': False, 'notice': 'The local adapter accepts text only until image input is enabled.'}
+            if cap['supported'] and cap.get('mode') == 'native' and turn.get('role') != 'model':
+                if hydrate_images:
+                    raw = attachment_bytes(reference, settings)
+                    # Recheck the real size, not only saved metadata.
+                    if not capability({**reference, 'size': len(raw)}, settings)['supported']:
+                        raise ValueError('Local image attachment exceeds the input limit')
+                    url = 'data:' + reference['mime_type'] + ';base64,' + base64.b64encode(raw).decode('ascii')
+                else:
+                    url = 'local-image-placeholder'  # Token estimation only; never sent for inference.
+                images.append({'type': 'image_url', 'image_url': {'url': url}})
+            else:
+                texts.append(f"Attachment {reference['id']}: {cap['notice']} Its media bytes were not provided; do not claim native analysis.")
         if turn.get("role") == "model":
             calls = []
             for p in parts:
@@ -94,8 +108,11 @@ def chat_history(history):
                         "content": json.dumps(response.get("response", {})),
                     }
                 )
-            if texts:
-                messages.append({"role": "user", "content": "\n".join(texts)})
+            if texts or images:
+                content = '\n'.join(texts)
+                if images:
+                    content = [{'type': 'text', 'text': content or 'Attached image'}, *images]
+                messages.append({'role': 'user', 'content': content})
     if pending:
         raise ValueError("Pending tools must finish before local inference")
     return messages
@@ -145,7 +162,10 @@ class LocalModel(ToolModel):
     @property
     def client(self):
         if self._client is None:
-            self._client = httpx.AsyncClient(timeout=self.s.local_timeout_seconds, trust_env=False)
+            self._client = httpx.AsyncClient(timeout=self.s.local_timeout_seconds, trust_env=False,
+                                             headers=local_auth.headers(self.s.data_dir, self.base_url))
+        self._client.headers.pop('Authorization', None)
+        self._client.headers.update(local_auth.headers(self.s.data_dir, self.base_url))
         return self._client
 
     def request_body(self, messages, *, tools=False, limit=None):
@@ -162,24 +182,40 @@ class LocalModel(ToolModel):
             body.update(tools=local_tools(), tool_choice="auto", parallel_tool_calls=False)
         return body
 
-    def messages(self, history, context):
+    def messages(self, history, context, *, hydrate_images=True):
         return [{"role": "system", "content": SYSTEM
                  + "\nInference is local. No cloud/web-search fallback is available.\n"
-                 "Current project state:\n" + context}, *chat_history(history)]
+                 "Current project state:\n" + context}, *chat_history(history, self.s, hydrate_images=hydrate_images)]
 
     async def effective_window(self):
         if self._window is None:
-            props = await self.client.get(self.base_url.removesuffix('/v1') + '/props',
-                                          params={'model': self.s.local_model})
-            props.raise_for_status()
-            self._window = int(props.json()['default_generation_settings']['n_ctx'])
+            root = self.base_url.removesuffix('/v1')
+            props = await self.client.get(root + '/props', params={'model': self.s.local_model})
+            if props.status_code == 404:
+                # LM Studio exposes the *loaded* context separately from the model maximum.
+                models = await self.client.get(root + '/api/v1/models')
+                models.raise_for_status()
+                instance = next((i for m in models.json()['models'] for i in m.get('loaded_instances', [])
+                                if i['id'] == self.s.local_model), None)
+                if instance is None:
+                    raise ValueError('Loaded model context is unavailable')
+                self._window = int(instance['config']['context_length'])
+            else:
+                props.raise_for_status()
+                self._window = int(props.json()['default_generation_settings']['n_ctx'])
         return min(self.s.local_context_tokens, self._window)
 
     async def context_usage(self, history, context):
         # Tokenize the actual rendered prompt, including tools and thinking template.
-        body = self.request_body(self.messages(recovery_contents(history), context), tools=True)
+        body = self.request_body(self.messages(recovery_contents(history), context, hydrate_images=False), tools=True)
         root = self.base_url.removesuffix('/v1')
         window = self.s.local_context_tokens
+        images = 0
+        # Do not count base64 as text tokens or send fake image URLs to a tokenizer.
+        for message in body['messages']:
+            if isinstance(message.get('content'), list):
+                images += sum(part.get('type') == 'image_url' for part in message['content'])
+                message['content'] = '\n'.join(part['text'] for part in message['content'] if part.get('type') == 'text')
         try:
             window = await self.effective_window()
             rendered = await self.client.post(root + '/apply-template', json=body)
@@ -193,9 +229,13 @@ class LocalModel(ToolModel):
             method = 'llama.cpp tokenizer (rendered prompt)'
         except (httpx.HTTPError, KeyError, TypeError, ValueError):
             # Other compatible servers may not expose llama.cpp's tokenizer.
-            # Explicit conservative estimate, never mislabeled an exact count.
-            count = len(json.dumps(body, ensure_ascii=False).encode()) + 1024
-            method = 'conservative UTF-8 estimate; tokenizer unavailable'
+            # This is an estimate, not an upper bound. One token per byte made
+            # the tool schema alone exceed a 32K window on external engines.
+            count = (len(json.dumps(body, ensure_ascii=False).encode()) + 1) // 2 + 1024
+            method = 'estimated text tokens (UTF-8 / 2 + margin); tokenizer unavailable'
+        if images:
+            count += images * 8192
+            method += '; conservative 8192-token allowance per image (not an exact multimodal count)'
         return ContextUsage(count, window, self.s.local_output_tokens, method)
 
     async def request(self, messages, *, tools=False, limit=None):

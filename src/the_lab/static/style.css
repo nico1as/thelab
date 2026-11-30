@@ -1884,3 +1884,22 @@ main {
 .connections-dialog select { display: block; width: 100%; margin-top: 7px; padding: 11px 12px; border: 1px solid var(--line); border-radius: 5px; background: var(--surface); color: inherit; font: inherit; }
 .connections-dialog input[type=file] { font-size: 12px; }
 #open-connections { width: 100%; text-align: left; margin-bottom: 12px; }
+
+/* Local model library */
+.local-library-dialog { width: min(760px, 94vw); }
+.local-model-card { border: 1px solid var(--line, #d9ddda); border-radius: 8px; padding: 16px; margin: 12px 0; }
+.local-model-card.selected { border-color: var(--focus); }
+.local-model-card p { margin: 8px 0; }
+.local-model-card .settings-actions { flex-direction: row; flex-wrap: wrap; gap: 8px; align-items: center; }
+.local-model-card a { margin-left: auto; font-size: 12px; }
+.local-install-label { color: var(--accent-ink); font-size: 12px; }
+#library-progress { border: 1px solid var(--line, #d9ddda); border-radius: 8px; padding: 14px; margin: 16px 0; overflow-wrap: anywhere; }
+#library-progress progress { width: 100%; margin-top: 10px; accent-color: var(--accent-ink); }
+#library-native { overflow-wrap: anywhere; }
+
+.local-library-dialog select { display: block; width: 100%; margin-top: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); font: inherit; }
+.local-model-action, #library-connect, #library-pause, #library-resume { border: 1px solid var(--line-strong); border-radius: 5px; padding: 9px 12px; background: var(--surface); font-size: 12px; }
+.local-model-action:hover, #library-connect:hover { background: var(--hover); }
+#library-connect { margin-top: 12px; }
+#library-result:empty { display: none; }
+#connection-vision-field input, #quick-custom input[type=checkbox] { display: inline-block; width: auto; margin-right: 6px; }

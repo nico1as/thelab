@@ -21,6 +21,7 @@ class InferenceSettings(BaseModel):
     local_context_chars: int = Field(default=48000, ge=8000, le=1_000_000)
     local_context_tokens: int = Field(default=32768, ge=4096, le=1_000_000)
     context_window_tokens: int = Field(default=131072, ge=8192, le=2_000_000)
+    local_vision: bool = False
     local_thinking: bool = False
     local_output_tokens: int = Field(default=4096, ge=512, le=32768)
     job_output_bytes: int = Field(default=32_000_000, ge=65536, le=1_000_000_000)

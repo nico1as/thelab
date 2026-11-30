@@ -41,7 +41,7 @@ docker compose --profile build build
 docker compose up -d thelab
 ```
 
-Open **http://127.0.0.1:8001**. In **Models & connections**, choose Gemini, OpenAI or Claude and enter your API key. Alternatively, upload Google ADC for Vertex AI or connect a local model server. Select a model, **Save & test**, then create a project.
+Open **http://127.0.0.1:8001**. In **Models & connections**, choose Gemini, OpenAI or Claude and enter your API key. Alternatively, upload Google ADC for Vertex AI or choose **Local → Browse & install local models**. The local library installs verified models on native Linux/NVIDIA or manages downloads through LM Studio on your Mac/Windows host; see [local setup](docs/local-models.md). Select a model, **Save & test**, then create a project.
 
 Model, thinking, context and estimated pricing defaults are supplied by THELAB and remain editable in the UI. Credentials stay on the controller, outside agent workspaces. Saving a cloud connection makes no inference request; **Save & test** makes a small billable request. Existing Vertex `.env` configurations continue to work.
 

@@ -841,7 +841,7 @@ async function modelPicker(aid = selectedModelAgent()?.id) {
     const [config, catalog] = await Promise.all([api(aid ? `/agents/${aid}/inference` : '/inference'), api('/inference/catalog')]);
     state.modelCatalog = catalog;
     state.modelConfig = config;
-    $('#quick-model').innerHTML = catalog.presets.map(p => `<option value="${esc(p.id)}" ${p.installed===false?'disabled':''}>${esc(p.label)}${p.installed===false?' · not installed':''}</option>`).join('') + '<option value="custom">Custom model / new release…</option>';
+    $('#quick-model').innerHTML = catalog.presets.map(p => `<option value="${esc(p.id)}" >${esc(p.label)}${p.installed===false?' · download…':''}</option>`).join('') + '<option value="custom">Custom model / new release…</option>';
     const active = catalog.presets.find(p => p.settings.provider === config.provider && (config.provider === 'local' ? p.settings.local_model === config.local_model : p.settings.model === config.model));
     $('#quick-model').value = active?.id || 'custom';
     $('#quick-model-scope').textContent = aid ? `Applies to ${name(aid)} only. New children inherit this model; existing teammates keep theirs. You control model changes. One local model can be shared by this team alongside cloud models.` : 'Default for newly created projects. Existing agents keep their model.';
@@ -858,7 +858,7 @@ function renderCustomModel(config) {
         ['local_output_tokens','Local response limit · tokens','number'],['model_output_tokens','Cloud response limit · tokens','number'],
         ['input_usd_per_million','Cloud input · USD / million tokens','number'],['output_usd_per_million','Cloud output · USD / million tokens','number']
     ];
-    $('#quick-custom-fields').innerHTML = `<label>Provider<select id="custom-provider"><option value="gemini_api">Gemini · API key</option><option value="openai">OpenAI</option><option value="anthropic">Claude · Anthropic</option><option value="anthropic_vertex">Claude · Vertex AI</option><option value="gemini">Gemini · Vertex AI</option><option value="local">Local · compatible server</option></select></label>` + fields.map(([key,label,type]) => `<label>${label}<input data-custom-model="${key}" type="${type}" ${type === 'number' ? 'min="0" step="any"' : ''} value="${esc(config[key] ?? '')}"></label>`).join('') + '<p class="muted">The selected provider must support this model and context capacity. There is no automatic fallback.</p>';
+    $('#quick-custom-fields').innerHTML = `<label>Provider<select id="custom-provider"><option value="gemini_api">Gemini · API key</option><option value="openai">OpenAI</option><option value="anthropic">Claude · Anthropic</option><option value="anthropic_vertex">Claude · Vertex AI</option><option value="gemini">Gemini · Vertex AI</option><option value="local">Local · compatible server</option></select></label>` + fields.map(([key,label,type]) => `<label>${label}<input data-custom-model="${key}" type="${type}" ${type === 'number' ? 'min="0" step="any"' : ''} value="${esc(config[key] ?? '')}"></label>`).join('') + `<label><input id="custom-vision" type="checkbox" ${config.local_vision ? 'checked' : ''}> Image input enabled on the local engine</label>` + '<p class="muted">The selected provider must support this model and context capacity. There is no automatic fallback.</p>';
     $('#custom-provider').value = config.provider;
     $('#custom-provider').onchange = () => populateThinking();
 }
@@ -872,10 +872,11 @@ function populateThinking(selected) {
     $('#quick-model-description').textContent = preset ? preset.description + (choices.length === 1 ? ' · This model has no adjustable thinking mode.' : '') : 'Enter the provider configuration below.';
     $('#quick-custom').open = !preset;
 }
-$('#quick-model').addEventListener('change', () => {
+$('#quick-model').addEventListener('change', async () => {
     const preset = state.modelCatalog.presets.find(item => item.id === $('#quick-model').value);
     renderCustomModel({...state.modelConfig, ...(preset?.settings || {})});
     populateThinking();
+    if (preset?.installed === false) await openLocalLibrary(preset.id);
 });
 $('#cancel-model-switch').addEventListener('click', async () => {
     try {
@@ -885,6 +886,19 @@ $('#cancel-model-switch').addEventListener('click', async () => {
         renderModelSelection();
     } catch (err) { toast(err.message); }
 });
+async function openLocalLibrary(preferred) {
+    try {
+        await window.labLocalModels.open(async config => {
+            state.modelCatalog = await api('/inference/catalog');
+            state.modelConfig = {...state.modelConfig, ...config};
+            $('#quick-model').value = 'custom';
+            renderCustomModel(state.modelConfig);
+            populateThinking(config.local_thinking ? 'on' : 'off');
+            $('#quick-model-result').textContent = 'Local model ready. Apply to use it for this agent or as the default.';
+        }, preferred);
+    } catch (error) { $('#quick-model-result').textContent = error.message; }
+}
+$('#quick-local-library').onclick = () => openLocalLibrary($('#quick-model').value);
 $('#quick-model-form').addEventListener('submit', async e => {
     e.preventDefault();
     const button = $('#quick-model-apply'); button.disabled = true;
@@ -895,6 +909,7 @@ $('#quick-model-form').addEventListener('submit', async e => {
             const config = {};
             for (const input of document.querySelectorAll('[data-custom-model]')) config[input.dataset.customModel] = input.type === 'number' ? Number(input.value) : input.value;
             config.provider = $('#custom-provider').value;
+            config.local_vision = config.provider === 'local' && $('#custom-vision').checked;
             if (config.provider === 'local') config.local_thinking = $('#quick-thinking').value === 'on';
             else config.thinking_level = $('#quick-thinking').value;
             result = await api(base, 'PUT', aid ? config : {...state.modelConfig,...config});
@@ -939,7 +954,7 @@ async function settings() {
     $('#inference-result').textContent = '';
     const active = catalog.presets.find(p => p.settings.provider === config.provider &&
         (config.provider === 'local' ? p.settings.local_model === config.local_model : p.settings.model === config.model));
-    $('#model-preset').innerHTML = catalog.presets.map(p => `<option value="${esc(p.id)}" ${p.installed===false?'disabled':''}>${esc(p.label)}${p.installed===false?' · not installed':''}</option>`).join('') + '<option value="custom">Custom model / future release…</option>';
+    $('#model-preset').innerHTML = catalog.presets.map(p => `<option value="${esc(p.id)}" >${esc(p.label)}${p.installed===false?' · download…':''}</option>`).join('') + '<option value="custom">Custom model / future release…</option>';
     $('#model-preset').value = active?.id || 'custom';
     $('#model-preset-description').textContent = active?.description || 'Enter any supported model ID, region or local endpoint below.';
     renderLocalStatus(catalog.local_server);
@@ -1402,13 +1417,21 @@ function renderLocalStatus(status) {
         ? (status.owned === false ? 'External local server · ' : 'Local server running · ') + (status.models.map(m => `${m.id}: ${m.status.value || 'available'}`).join(' · ') || 'ready')
         : 'Local server stopped. Installed presets start automatically on save.';
 }
-$('#model-preset').addEventListener('change', e => {
+$('#model-preset').addEventListener('change', async e => {
     const preset = state.modelCatalog.presets.find(p => p.id === e.target.value);
     $('#model-preset-description').textContent = preset?.description || 'Enter any supported model ID, region or local endpoint below. For a custom model, also set its current contract prices.';
     if (!preset) { $('#inference-advanced').open = true; return; }
     for (const [key, value] of Object.entries(preset.settings)) {
         const field = $('#inference-form').elements.namedItem(key);
         if (field) field.value = String(value);
+    }
+    if (preset.installed === false) {
+        try { await window.labLocalModels.open(config => {
+            for (const [key, value] of Object.entries(config)) {
+                const field = $('#inference-form').elements.namedItem(key); if (field) field.value = String(value);
+            }
+            $('#inference-result').textContent = 'Local model ready. Save these settings to use it.';
+        }, preset.id); } catch (error) { $('#inference-result').textContent = error.message; }
     }
     $('#inference-result').textContent = 'Preset selected. Review and save the default for new projects. Existing agents keep their models.';
 });
@@ -1425,6 +1448,7 @@ function inferenceDraft() {
     const config = Object.fromEntries(new FormData($('#inference-form')));
     for (const key of ['local_context_tokens', 'context_window_tokens', 'local_output_tokens', 'model_output_tokens', 'input_usd_per_million', 'output_usd_per_million']) config[key] = Number(config[key]);
     config.local_thinking = config.local_thinking === 'true';
+    config.local_vision = config.local_vision === 'true';
     config.job_output_bytes = Math.round(Number(config.job_output_mb) * 1e6);
     delete config.job_output_mb;
     return config;
@@ -1527,3 +1551,13 @@ document.addEventListener('submit', async e => {
     } catch (error) { toast(error.message); }
     finally { button.disabled = false; }
 });
+
+$('#advanced-local-library').onclick = async () => {
+    try { await window.labLocalModels.open(config => {
+        for (const [key, value] of Object.entries(config)) {
+            const field = $('#inference-form').elements.namedItem(key); if (field) field.value = String(value);
+        }
+        $('#model-preset').value = 'custom';
+        $('#inference-result').textContent = 'Local model ready. Save to use it for new projects.';
+    }); } catch (error) { $('#inference-result').textContent = error.message; }
+};

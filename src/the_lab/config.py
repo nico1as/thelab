@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     # Legacy character settings only size supplemental excerpts, never trigger compaction.
     local_context_tokens: int = Field(default=32768, ge=4096, le=1_000_000)
     context_window_tokens: int = Field(default=131072, ge=8192, le=2_000_000)
+    local_vision: bool = False
     local_thinking: bool = False
     local_output_tokens: int = Field(default=4096, ge=512, le=32768)
     local_parallel_requests: int = Field(default=1, ge=1, le=16)

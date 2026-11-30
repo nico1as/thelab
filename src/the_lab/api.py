@@ -20,6 +20,7 @@ from .connections import status as connection_status
 from .history import install_history
 from .inference_catalog import LocalServer
 from .inference_settings import InferenceSettings, load_configuration
+from .local_library import install_local_library
 from .model import thinking_config
 from .providers import make_provider
 from .runtime import Runtime
@@ -99,12 +100,14 @@ def create_app(settings=None):
                 logging.getLogger(__name__).warning("Local inference startup failed: %s", exc)
         await runtime.start()
         yield
+        await runtime.local_library.close()
         await runtime.workbench.close()
         await runtime.close()
         await local_server.close()
 
     app = FastAPI(title="THE LAB", lifespan=lifespan)
     app.state.runtime = runtime
+    install_local_library(app, runtime)
     install_workbench(app, runtime)
     install_assets(app, runtime)
     install_history(app, runtime)
@@ -138,7 +141,7 @@ def create_app(settings=None):
         return {
             "status": "degraded" if runtime.monitor_errors else "ok",
             "setup_required": connection_status(settings)['setup_required'],
-            "harness_version": "2026-11-12-model-connections",
+            "harness_version": "2026-11-30-local-model-library",
             "storage_maintenance": runtime.storage_maintenance,
             "monitor_errors": runtime.monitor_errors,
             "token_context": True,

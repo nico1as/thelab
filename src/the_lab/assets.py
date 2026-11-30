@@ -52,6 +52,10 @@ def capability(asset, settings):
     mime = asset['mime_type']
     if mime.startswith('text/') or mime in {'application/json', 'application/xml'}:
         return {'supported': True, 'mode': 'text', 'notice': 'Text can be read from the shared workspace.'}
+    if settings.provider == 'local' and settings.local_vision:
+        if mime in {'image/png', 'image/jpeg', 'image/webp'} and asset['size'] <= 10 * 1024 * 1024:
+            return {'supported': True, 'mode': 'native', 'notice': 'Image sent to the selected local vision model. Audio, video and PDF require explicit conversion.'}
+        return {'supported': False, 'mode': 'file', 'notice': 'Local vision accepts PNG, JPEG and WebP images up to 10 MB. Other files remain available in the workspace.'}
     if settings.provider not in {'gemini', 'gemini_api'}:
         return {'supported': False, 'mode': 'file', 'notice': 'This adapter currently accepts text only. The file is available; its visual/audio/video content has not been analyzed.'}
     if not settings.model.startswith(('gemini-2.5', 'gemini-3')):
@@ -269,6 +273,18 @@ def history_parts(runtime, messages, settings):
     return [{'role': 'user', 'parts': parts}] if parts else []
 
 
+def attachment_bytes(reference, settings):
+    """Only immutable controller attachments; no workspace paths or remote URLs."""
+    pid, ident = reference['project_id'], reference['id']
+    if not re.fullmatch(r'[a-f0-9]{16}', pid) or not re.fullmatch(r'[a-f0-9]{16}', ident):
+        raise ValueError('Invalid attachment reference')
+    raw = files.read_bytes(Path(settings.data_dir).resolve() / 'assets', f'{pid}/{ident}/blob',
+                           MAX_BYTES, internal=True)
+    if hashlib.sha256(raw).hexdigest() != reference['sha256']:
+        raise ValueError('Attachment integrity mismatch; original reference preserved')
+    return raw
+
+
 def hydrate(history, settings):
     """Build SDK parts using only controller-created references, never arbitrary paths."""
     from google.genai import types
@@ -282,17 +298,11 @@ def hydrate(history, settings):
             parts.append(types.Part.model_validate({k: v for k, v in part.items() if k != '_asset'}))
             if not reference:
                 continue
-            pid, ident = reference['project_id'], reference['id']
-            if not re.fullmatch(r'[a-f0-9]{16}', pid) or not re.fullmatch(r'[a-f0-9]{16}', ident):
-                raise ValueError('Invalid attachment reference')
             cap = capability(reference, settings)
             if not cap['supported'] or cap['mode'] != 'native':
                 parts.append(types.Part.from_text(text=cap['notice']))
                 continue
-            raw = files.read_bytes(Path(settings.data_dir).resolve() / 'assets', f'{pid}/{ident}/blob',
-                                   MAX_BYTES, internal=True)
-            if hashlib.sha256(raw).hexdigest() != reference['sha256']:
-                raise ValueError('Attachment integrity mismatch; original reference preserved')
+            raw = attachment_bytes(reference, settings)
             cap = capability({**reference, 'size': len(raw)}, settings)
             if cap['supported'] and cap['mode'] == 'native':
                 parts.append(types.Part.from_bytes(data=raw, mime_type=reference['mime_type']))

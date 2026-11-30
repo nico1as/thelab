@@ -8,7 +8,7 @@ from .vertex_claude import vertex_base_url
 
 FIELDS = (
     "provider", "model", "thinking_level", "google_project", "google_location",
-    "local_base_url", "local_model", "local_context_chars", "local_context_tokens",
+    "local_base_url", "local_model", "local_vision", "local_context_chars", "local_context_tokens",
     "context_window_tokens", "context_chars", "local_thinking", "local_output_tokens",
     "model_output_tokens", "local_timeout_seconds", "local_parallel_requests",
     "model_response_attempts", "input_usd_per_million", "output_usd_per_million",

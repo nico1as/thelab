@@ -17,6 +17,8 @@
         el('connection-key-fields').hidden = ['gemini','anthropic_vertex','local'].includes(provider);
         el('connection-vertex-fields').hidden = !['gemini','anthropic_vertex'].includes(provider);
         el('connection-local-fields').hidden = provider !== 'local';
+        el('connection-vision-field').hidden = provider !== 'local';
+        el('connection-vision').checked = provider === snapshot.settings.provider && !!snapshot.settings.local_vision;
         el('connection-project').required = ['gemini','anthropic_vertex'].includes(provider);
         el('connection-region').required = ['gemini','anthropic_vertex'].includes(provider);
         el('connection-url').required = provider === 'local';
@@ -24,7 +26,7 @@
         el('connection-key').placeholder = configured ? 'Already configured · leave empty to keep' : 'Paste your provider API key';
         el('connection-test').textContent = provider === 'local' ? 'Save & test' : 'Save & test · small API charge';
         el('connection-saved').textContent = configured ? 'Connection settings found. Use Test to check access.' : 'This provider has not been connected yet.';
-        const models = snapshot.presets.filter(p => p.settings.provider === provider && p.installed !== false);
+        const models = snapshot.presets.filter(p => p.settings.provider === provider);
         el('connection-models').replaceChildren(...models.map(p => {
             const option = document.createElement('option');
             option.value = p.settings.model || p.settings.local_model;
@@ -67,7 +69,7 @@
             if (['gemini','anthropic_vertex'].includes(provider)) Object.assign(body, {
                 google_project: el('connection-project').value.trim(), google_location: el('connection-region').value.trim(), adc
             });
-            if (provider === 'local') body.local_base_url = el('connection-url').value.trim();
+            if (provider === 'local') Object.assign(body, {local_base_url: el('connection-url').value.trim(), local_vision: el('connection-vision').checked});
             const result = await request('connections', body);
             el('connection-key').value = '';
             el('connection-adc').value = '';
@@ -94,7 +96,15 @@
         el('connection-result').textContent = '';
         selectProvider();
     });
-    el('connection-model').addEventListener('input', describe);
+    el('connection-model').addEventListener('input', () => { el('connection-vision').checked = !!snapshot.presets.find(p => p.settings.local_model === el('connection-model').value)?.settings.local_vision; describe(); });
+    el('connection-local-library').onclick = () => window.labLocalModels.open(async (settings, label) => {
+        snapshot = await request('connections');
+        el('connection-model').value = settings.local_model;
+        el('connection-url').value = settings.local_base_url;
+        el('connection-vision').checked = settings.local_vision;
+        describe();
+        el('connection-result').textContent = label + ' ready. Save this connection to use it for new projects.';
+    }, el('connection-model').value).catch(error => { el('connection-result').textContent = error.message; });
     el('connection-adc').addEventListener('change', async () => {
         adc = null;
         try {
