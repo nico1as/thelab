@@ -184,3 +184,9 @@ Open **http://127.0.0.1:8001**. Keep this terminal open; `Ctrl-C` stops the cont
 The diagnostic checks configuration, data-directory access, the image, a real sandbox command, shared files, Python/pip and HTTPS access to PyPI. It removes its temporary container and files. It makes **no model request** and does not prove that Vertex will permit your selected model. Without `--network`, the sandbox check does not contact PyPI; without `--sandbox`, no test container is started.
 
 In the UI, open **Models & connections** and use **Save & test** before starting your first project. This makes a small real inference request; cloud providers may bill it. Then create a project and give the director your objective.
+
+### Project compute resources
+
+CPU and RAM limits, plus optional NVIDIA GPU access, are configured per project in
+**Project settings → Sandbox compute**. See [sandbox compute](sandbox-compute.md)
+for live updates, Docker/Podman GPU prerequisites and isolation details.

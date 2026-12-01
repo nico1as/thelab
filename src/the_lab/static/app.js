@@ -936,6 +936,7 @@ setInterval(async () => {
 async function settings() {
     if (!state.data) return window.labConnections.open();
     const p = state.data.project;
+    loadSandboxResources(state.pid);
     $('#budget-usd').value = p.budget_usd;
     $('#budget-disk').value = p.disk_bytes / 1e9;
     $('#budget-agents').value = p.max_agents;
@@ -1394,6 +1395,48 @@ $('#agent-form').addEventListener('submit', async e => {
         toast(err.message)
     } finally {
         b.disabled = false
+    }
+});
+function renderSandboxResources(data) {
+    const effective = data.effective || data.configured;
+    $('#sandbox-cpus').value = effective.cpus ?? data.configured.cpus;
+    $('#sandbox-memory').value = (effective.memory_mb ?? data.configured.memory_mb) / 1024;
+    $('#sandbox-gpu').value = effective.gpu;
+    $('#sandbox-cpus').max = data.capacity.cpus;
+    $('#sandbox-memory').max = data.capacity.memory_mb / 1024;
+    $('#sandbox-capacity').textContent = `${data.engine} · ${data.capacity.cpus} logical CPUs · ${(data.capacity.memory_mb / 1024).toFixed(1)} GiB available to the engine (total capacity, not free memory). Container: ${data.container_status}.`;
+    $('#sandbox-save').disabled = false;
+}
+async function loadSandboxResources(pid) {
+    $('#sandbox-form').dataset.pid = pid;
+    $('#sandbox-save').disabled = true;
+    $('#sandbox-result').textContent = '';
+    try {
+        const data = await api(`/projects/${pid}/sandbox`);
+        if (state.pid === pid) renderSandboxResources(data);
+    } catch (err) {
+        if (state.pid === pid) $('#sandbox-result').textContent = err.message;
+    }
+}
+$('#sandbox-form').addEventListener('submit', async e => {
+    e.preventDefault();
+    const pid = e.currentTarget.dataset.pid;
+    if (pid !== state.pid) return;
+    $('#sandbox-save').disabled = true;
+    $('#sandbox-result').textContent = 'Applying container resources…';
+    try {
+        const data = await api(`/projects/${pid}/sandbox`, 'PUT', {
+            cpus: Number($('#sandbox-cpus').value),
+            memory_mb: Math.round(Number($('#sandbox-memory').value) * 1024),
+            gpu: $('#sandbox-gpu').value
+        });
+        if (state.pid !== pid) return;
+        renderSandboxResources(data);
+        $('#sandbox-result').textContent = 'Applied. All project agents share these resources. ' + (data.configured.gpu === 'nvidia' ? 'GPU access enabled; install CUDA-compatible libraries in the project environment.' : 'GPU access is off.');
+    } catch (err) {
+        if (state.pid === pid) $('#sandbox-result').textContent = err.message;
+    } finally {
+        if (state.pid === pid) $('#sandbox-save').disabled = false;
     }
 });
 $('#budget-form').addEventListener('submit', async e => {

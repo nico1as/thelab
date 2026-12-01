@@ -10,14 +10,16 @@ import docker
 from docker.errors import DockerException, NotFound
 
 from . import files
+from .sandbox_resources import SandboxResources
 
 
-class Sandbox:
-    def __init__(self, settings):
+class Sandbox(SandboxResources):
+    def __init__(self, settings, store=None):
         self.s = settings
+        self.store = store
         self.root = settings.data_dir.resolve()
         self._client = None
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
         self.upgraded = set()
         self._daemon_root = None
 
@@ -87,69 +89,76 @@ class Sandbox:
                                           Path(__file__).with_name("sandbox_daemon.py").read_bytes())
                         container.restart(timeout=5)
             except NotFound:
-                control = self.control(pid)
-                control.mkdir(parents=True, exist_ok=True)
-                program = control / "supervisor.py"
-                files.write_bytes(control, "supervisor.py", Path(__file__).with_name("sandbox_daemon.py").read_bytes())
-                suffix = ",z" if self.s.selinux else ""
-                scratch = workspace / ".thelab" / "tmp"
-                scratch.mkdir(parents=True, exist_ok=True)
-                volumes = {
-                    self.mount_source(workspace): {"bind": "/project", "mode": "rw" + suffix},
-                    self.mount_source(control): {"bind": "/runtime", "mode": "rw" + suffix},
-                    self.mount_source(program): {"bind": "/opt/lab-supervisor.py", "mode": "ro" + suffix},
-                    self.mount_source(scratch): {"bind": "/tmp", "mode": "rw" + suffix},
-                }
-                config = self.client.api.create_host_config(
-                    binds=volumes,
-                    network_mode="bridge",
-                    read_only=True,
-                    cap_drop=["ALL"],
-                    security_opt=["no-new-privileges:true"],
-                    mem_limit=f"{self.s.memory_mb}m",
-                    nano_cpus=int(self.s.cpus * 1e9),
-                    pids_limit=512,
-                )
-                if self.s.userns:
-                    if self.s.userns not in {"keep-id", "host"}:
-                        raise ValueError("Supported user namespaces: keep-id (Podman), host (Docker)")
-                    config["UsernsMode"] = self.s.userns
-                image = self.client.images.get(self.s.sandbox_image)
-                created = self.client.api.create_container(
-                    image=image.id,
-                    command=["python", "/opt/lab-supervisor.py"],
-                    name=name,
-                    user=f"{os.getuid()}:{os.getgid()}",
-                    working_dir="/project",
-                    host_config=config,
-                    environment={"TMPDIR": "/project/.thelab/tmp"},
-                    labels={"the-lab-io.project": pid},
-                )
-                container = self.client.containers.get(created["Id"])
+                container = self.create_container(pid, workspace, self.limits(pid), name)
                 container.start()
-            deadline = time.monotonic() + 30
-            while time.monotonic() < deadline:
-                try:
-                    return self.rpc(pid, {"op": "health"})
-                except (OSError, ValueError):
-                    time.sleep(0.1)
-            raise RuntimeError("Sandbox not ready: " + container.logs(tail=20).decode(errors="replace"))
+            return self.wait_ready(pid, container)
+
+    def create_container(self, pid, workspace, limits, name):
+        control = self.control(pid)
+        control.mkdir(parents=True, exist_ok=True)
+        program = control / "supervisor.py"
+        files.write_bytes(control, "supervisor.py", Path(__file__).with_name("sandbox_daemon.py").read_bytes())
+        suffix = ",z" if self.s.selinux else ""
+        scratch = workspace / ".thelab" / "tmp"
+        scratch.mkdir(parents=True, exist_ok=True)
+        volumes = {
+            self.mount_source(workspace): {"bind": "/project", "mode": "rw" + suffix},
+            self.mount_source(control): {"bind": "/runtime", "mode": "rw" + suffix},
+            self.mount_source(program): {"bind": "/opt/lab-supervisor.py", "mode": "ro" + suffix},
+            self.mount_source(scratch): {"bind": "/tmp", "mode": "rw" + suffix},
+        }
+        config = self.client.api.create_host_config(
+            binds=volumes,
+            network_mode="bridge",
+            read_only=True,
+            cap_drop=["ALL"],
+            security_opt=["no-new-privileges:true"],
+            mem_limit=f"{limits['memory_mb']}m",
+            nano_cpus=int(limits["cpus"] * 1e9),
+            pids_limit=512,
+            **self.gpu_config(limits["gpu"]),
+        )
+        if self.s.userns:
+            if self.s.userns not in {"keep-id", "host"}:
+                raise ValueError("Supported user namespaces: keep-id (Podman), host (Docker)")
+            config["UsernsMode"] = self.s.userns
+        image = self.client.images.get(self.s.sandbox_image)
+        created = self.client.api.create_container(
+            image=image.id,
+            command=["python", "/opt/lab-supervisor.py"],
+            name=name,
+            user=f"{os.getuid()}:{os.getgid()}",
+            working_dir="/project",
+            host_config=config,
+            environment={"TMPDIR": "/project/.thelab/tmp",
+                         "NVIDIA_DRIVER_CAPABILITIES": "compute,utility"},
+            labels={"the-lab-io.project": pid, "the-lab-io.gpu": limits["gpu"]},
+        )
+        container = self.client.containers.get(created["Id"])
+        return container
+
+    def wait_ready(self, pid, container):
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            try:
+                return self.rpc(pid, {"op": "health"})
+            except (OSError, ValueError):
+                time.sleep(0.1)
+        raise ValueError("Sandbox not ready: " + container.logs(tail=20).decode(errors="replace"))
+
+    def launch(self, pid, workspace, data):
+        # Resource changes and command launches share one boundary. No command
+        # can slip between an idle check and a container replacement.
+        with self.lock:
+            self.ensure(pid, workspace)
+            return self.rpc(pid, data)
 
     async def start(self, pid, workspace, jid, command, cwd=".", timeout=600):
-        preparation = asyncio.create_task(asyncio.to_thread(self.ensure, pid, workspace))
-        try:
-            await asyncio.shield(preparation)
-        except asyncio.CancelledError:
-            await asyncio.gather(preparation, return_exceptions=True)
-            raise
-        launch = asyncio.create_task(
-            asyncio.to_thread(
-                self.rpc,
-                pid,
-                {"op": "start", "id": jid, "command": command, "cwd": cwd, "timeout": timeout,
-                 "output_limit_bytes": self.s.job_output_bytes},
-            )
-        )
+        launch = asyncio.create_task(asyncio.to_thread(
+            self.launch, pid, workspace,
+            {"op": "start", "id": jid, "command": command, "cwd": cwd, "timeout": timeout,
+             "output_limit_bytes": self.s.job_output_bytes},
+        ))
         try:
             return await asyncio.shield(launch)
         except asyncio.CancelledError:

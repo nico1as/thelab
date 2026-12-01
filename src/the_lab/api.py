@@ -24,6 +24,7 @@ from .local_library import install_local_library
 from .model import thinking_config
 from .providers import make_provider
 from .runtime import Runtime
+from .sandbox_resources import install_sandbox_resources
 from .workbench_api import install_workbench
 
 
@@ -107,6 +108,7 @@ def create_app(settings=None):
 
     app = FastAPI(title="THE LAB", lifespan=lifespan)
     app.state.runtime = runtime
+    install_sandbox_resources(app, runtime)
     install_local_library(app, runtime)
     install_workbench(app, runtime)
     install_assets(app, runtime)
@@ -141,7 +143,7 @@ def create_app(settings=None):
         return {
             "status": "degraded" if runtime.monitor_errors else "ok",
             "setup_required": connection_status(settings)['setup_required'],
-            "harness_version": "2026-11-30-local-model-library",
+            "harness_version": "2026-12-01-sandbox-resources",
             "storage_maintenance": runtime.storage_maintenance,
             "monitor_errors": runtime.monitor_errors,
             "token_context": True,

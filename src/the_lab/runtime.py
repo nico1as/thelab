@@ -39,7 +39,7 @@ class Runtime:
         self.resources = Resources(self.store, self.root)
         self.explorer = Explorer(self.store, self.root, self.resources)
         self.model = make_provider(settings)
-        self.sandbox = Sandbox(settings)
+        self.sandbox = Sandbox(settings, self.store)
         self.assets = Assets(self)
         self.workbench = Workbench(self)
         self.tasks = {}
@@ -784,7 +784,9 @@ class Runtime:
                         "shutil.copyfile or shutil.copy; copy2/copystat also attempt extended attributes "
                         "and may cause relabel denials. Keep the destination's security label."}
                        if self.s.selinux else {}),
-                    "cpus": self.s.cpus, "memory_mb": self.s.memory_mb,
+                    **self.sandbox.limits(pid),
+                    "resource_scope": "Shared project container; GPU access is shared with host inference. "
+                                      "Only the human can change these limits.",
                     "job_output_limit_bytes": self.s.job_output_bytes,
                     "inference": settings.provider, "model": settings.active_model,
                     "web_search": settings.provider in {"gemini", "gemini_api"},
