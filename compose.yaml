@@ -12,6 +12,8 @@ services:
         required: false
     environment:
       LAB_CONTAINERIZED: "true"
+      LAB_SHARED_PROJECTS: "true"
+      LAB_HOST_PROJECTS_DIR: ${LAB_PROJECTS_DIR:-./projects}
       LAB_DATA_DIR: /data
       LAB_DOCKER_HOST: unix:///var/run/docker.sock
       LAB_SANDBOX_IMAGE: the-lab-sandbox:local
@@ -26,6 +28,9 @@ services:
       - "127.0.0.1:${LAB_PREVIEW_PORT:-8002}:${LAB_PREVIEW_PORT:-8002}"
     volumes:
       - data:/data
+      - type: bind
+        source: ${LAB_PROJECTS_DIR:-./projects}
+        target: /data/projects
       - type: bind
         source: /var/run/docker.sock
         target: /var/run/docker.sock
@@ -47,5 +52,24 @@ services:
       context: .
       dockerfile: Dockerfile.sandbox
     image: the-lab-sandbox:local
+  migrate-projects:
+    profiles: [tools]
+    image: thelab-controller:local
+    command: [python, -m, the_lab.workspace_storage]
+    environment:
+      LAB_CONTAINERIZED: "true"
+      LAB_SHARED_PROJECTS: "true"
+      LAB_DATA_DIR: /data
+      LAB_DOCKER_HOST: unix:///var/run/docker.sock
+    volumes:
+      - data:/data
+      - type: bind
+        source: ${LAB_PROJECTS_DIR:-./projects}
+        target: /host-projects
+      - type: bind
+        source: /var/run/docker.sock
+        target: /var/run/docker.sock
+        bind:
+          create_host_path: false
 volumes:
   data:

@@ -18,8 +18,9 @@ SHARED_PYTHON = '.thelab/venv'
 
 
 class Resources:
-    def __init__(self, store, root):
+    def __init__(self, store, root, *, shared_projects=False):
         self.store, self.root = store, root
+        self.shared_projects = shared_projects
 
     def workspace(self, pid):
         self.store.get(pid, 'project')
@@ -30,6 +31,12 @@ class Resources:
         name = str(Path(name).relative_to('/project')) if Path(name).is_relative_to('/project') else name
         # Only the advertised shared Python environment is exposed from internal storage.
         if name.rstrip('/') == SHARED_PYTHON:
+            if self.shared_projects:
+                internal = self.root / 'runtime' / pid / 'environment'
+                target = internal / 'venv'
+                if internal.is_symlink() or target.is_symlink() or not target.resolve().is_relative_to(internal.resolve()):
+                    raise ValueError('Shared environment must stay inside project runtime storage')
+                return SHARED_PYTHON, target
             target = root / SHARED_PYTHON
             if not target.resolve().is_relative_to(root) or target.is_symlink():
                 raise ValueError('Shared environment must stay inside the project')

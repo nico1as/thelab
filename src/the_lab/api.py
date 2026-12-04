@@ -355,6 +355,8 @@ def create_app(settings=None):
                 "max_agents": runtime.limit(pid, "max_agents"),
                 "max_jobs": runtime.limit(pid, "max_jobs"),
                 "path": str(runtime.workspace(pid)),
+                "host_path": runtime.s.host_projects_dir.rstrip('/\\') + '/' + pid
+                if runtime.s.shared_projects else None,
                 "cost": runtime.cost(project),
                 "budget_reason": runtime.budget_reason(pid),
             },

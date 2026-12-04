@@ -21,7 +21,7 @@ class Sandbox(SandboxResources):
         self._client = None
         self.lock = threading.RLock()
         self.upgraded = set()
-        self._daemon_root = None
+        self._controller_mounts = None
 
     @property
     def client(self):
@@ -33,23 +33,38 @@ class Sandbox(SandboxResources):
         return self.root / "runtime" / pid
 
     def mount_source(self, path):
-        """Translate controller paths into paths seen by the container engine.
+        """Resolve the most specific controller mount, including host project binds.
 
-        Docker Desktop owns its Linux volume. Never guess a Windows/macOS path,
-        and never mount the whole controller volume into an agent container.
+        Use the engine's source paths; never guess Docker Desktop's host paths.
+        Only paths beneath this controller's data root can be given to a worker.
         """
         path = Path(path).resolve()
         if not self.s.containerized:
             return str(path)
-        if self._daemon_root is None:
+        if not path.is_relative_to(self.root):
+            raise ValueError('Sandbox mounts must stay inside the controller data directory')
+        if self._controller_mounts is None:
             controller = self.client.containers.get(socket.gethostname())
-            mounts = [m for m in controller.attrs.get('Mounts', [])
-                      if self.root.is_relative_to(Path(m['Destination'])) and m.get('Type') == 'volume']
-            if not mounts:
-                raise ValueError('Containerized THELAB requires a named volume at LAB_DATA_DIR')
-            mount = max(mounts, key=lambda m: len(Path(m['Destination']).parts))
-            self._daemon_root = Path(mount['Source']) / self.root.relative_to(mount['Destination'])
-        return str(self._daemon_root / path.relative_to(self.root))
+            self._controller_mounts = controller.attrs.get('Mounts', [])
+        mounts = [m for m in self._controller_mounts if path.is_relative_to(m['Destination'])]
+        if not mounts:
+            raise ValueError('No controller data mount contains this sandbox path')
+        mount = max(mounts, key=lambda m: len(Path(m['Destination']).parts))
+        if mount.get('Type') not in {'volume', 'bind'} or not mount.get('RW'):
+            raise ValueError('Sandbox storage requires a writable volume or bind mount')
+        return str(Path(mount['Source']) / path.relative_to(mount['Destination']))
+
+    def environment(self, pid):
+        # Keep the Linux venv, pip temporary files and HOME off macOS/Windows shares.
+        return (self.control(pid) / 'environment' if self.s.shared_projects
+                else self.root / 'projects' / pid / '.thelab')
+
+    def workspace_matches(self, container, pid, workspace):
+        expected = {'/project': self.mount_source(workspace)}
+        if self.s.shared_projects:
+            expected['/project/.thelab'] = self.mount_source(self.environment(pid))
+        actual = {m['Destination']: m['Source'] for m in container.attrs.get('Mounts', [])}
+        return all(actual.get(target) == source for target, source in expected.items())
 
     def rpc(self, pid, data):
         fd = os.open(self.control(pid), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -70,6 +85,9 @@ class Sandbox(SandboxResources):
             name = "labio-" + pid
             try:
                 container = self.client.containers.get(name)
+                if not self.workspace_matches(container, pid, workspace):
+                    raise ValueError('Sandbox still uses a previous workspace location. Stop project work '
+                                     'and run the documented project migration before resuming.')
                 if container.status != "running":
                     container.start()
                 try:
@@ -99,7 +117,8 @@ class Sandbox(SandboxResources):
         program = control / "supervisor.py"
         files.write_bytes(control, "supervisor.py", Path(__file__).with_name("sandbox_daemon.py").read_bytes())
         suffix = ",z" if self.s.selinux else ""
-        scratch = workspace / ".thelab" / "tmp"
+        environment = self.environment(pid) if self.s.shared_projects else workspace / '.thelab'
+        scratch = environment / "tmp"
         scratch.mkdir(parents=True, exist_ok=True)
         volumes = {
             self.mount_source(workspace): {"bind": "/project", "mode": "rw" + suffix},
@@ -107,6 +126,8 @@ class Sandbox(SandboxResources):
             self.mount_source(program): {"bind": "/opt/lab-supervisor.py", "mode": "ro" + suffix},
             self.mount_source(scratch): {"bind": "/tmp", "mode": "rw" + suffix},
         }
+        if self.s.shared_projects:
+            volumes[self.mount_source(environment)] = {"bind": "/project/.thelab", "mode": "rw" + suffix}
         config = self.client.api.create_host_config(
             binds=volumes,
             network_mode="bridge",

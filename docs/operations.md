@@ -14,7 +14,7 @@ docker compose logs -f thelab
 
 Open `http://127.0.0.1:8001`. Closing the browser does not stop work. Use the project's **Stop** control before shutting down if its commands must stop too: sandbox containers are created independently of Compose and can outlive the controller. `docker compose stop thelab` stops the controller; `docker compose up -d thelab` starts it again.
 
-Data lives in the Compose named volume, not the checkout. Moving the checkout under a different Compose project name selects a different volume. Keep the project name stable and never use two controllers with the same volume.
+Private data lives in the Compose named volume. Active project files are shared with `./projects` on the host (or `LAB_PROJECTS_DIR`). Moving the checkout changes a relative bind source; preserve the existing folders and replace stopped project containers as described in [Shared project folders](shared-projects.md). Moving under a different Compose project name also selects a different volume. Keep the project name stable and never use two controllers with the same volume.
 
 ### Backup, restore and update
 
@@ -25,7 +25,7 @@ docker compose stop thelab
 docker compose cp thelab:/data ./thelab-data-backup
 ```
 
-Use a new backup directory each time. Preserve `.env` and `.secrets` separately in protected storage. The data copy includes the database, workspaces and any local weights; it is not a snapshot of running processes. To restore into a new installation, build its images, run `docker compose create thelab`, then, with that controller stopped, copy the contents back with `docker compose cp ./thelab-data-backup/. thelab:/data`. Configure credentials on the destination, run the installation diagnostic, then start the controller. Machine-specific Python environments may need rebuilding.
+Use a new backup directory each time. Preserve `.env` and `.secrets` separately in protected storage. Verify that the backup's `projects/` contains the host-shared workspaces; back up `LAB_PROJECTS_DIR` separately as well if your backup tool excludes nested mounts. A backup of the named volume alone does **not** contain the current shared project files. The data copy includes the database, private environments, workspaces and any local weights; it is not a snapshot of running processes. To restore into a new installation, build its images, run `docker compose create thelab`, then, with that controller stopped, copy the contents back with `docker compose cp ./thelab-data-backup/. thelab:/data` and ensure the restored `projects/` contents are in the configured host folder. Configure credentials on the destination, run the installation diagnostic, then start the controller. Machine-specific Python environments may need rebuilding.
 
 After backing up, update with:
 
@@ -37,6 +37,8 @@ docker compose up -d thelab
 ```
 
 Existing worker containers retain their original sandbox image. Validate changes with a new project before replacing workers that contain running processes. Never delete the data volume during an update.
+
+**First upgrade from volume-only workspaces:** use the [one-time shared-folder migration](shared-projects.md#existing-installations) before starting the new controller. It retains the originals and preserves the agents' managed environments. Subsequent updates do not need that migration.
 
 ### Troubleshooting and removal
 

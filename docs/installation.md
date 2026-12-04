@@ -103,15 +103,15 @@ The controller has access to the Docker engine socket so it can create workers. 
 
 ### Data and lifecycle
 
-SQLite and workspaces live in the Compose **data volume** under `/data`. They survive controller recreation and `docker compose down`. Do not use `docker compose down -v` unless you intend to destroy the volume.
+Project workspaces live in **`./projects/<PROJECT_ID>/` on your machine**, shared in both directions with the controller at `/data/projects/` and with their sandbox at `/project`. SQLite, credentials, runtime logs and the managed Linux environments remain in the Compose **data volume**. Both survive controller recreation and `docker compose down`. Do not use `docker compose down -v` unless you intend to destroy the private data volume.
 
-You can use the UI explorer or copy files out without installing anything in the container:
+Use the UI explorer or open `projects/<PROJECT_ID>` directly in your local editor. To make an additional snapshot:
 
 ```bash
 docker compose cp thelab:/data/projects/PROJECT_ID ./my-project
 ```
 
-This is an explicit copy, not a live synchronization. The native Linux alternative below continues to expose `data/projects/` directly on the host.
+That command makes an additional copy; the `projects/` folder itself is already shared live. See [Shared project folders](shared-projects.md) for custom locations, concurrent edits and **migration from older installations**. Existing projects must be migrated before the upgraded controller starts. The native Linux alternative below continues to expose `data/projects/` directly on the host.
 
 Use THELAB's **Stop** controls before shutting down if you want project commands stopped. Workers are managed by the controller and can survive stopping only the controller service. See [Operations](operations.md) for backups, updates and removal.
 

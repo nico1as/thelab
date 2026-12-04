@@ -20,6 +20,7 @@ from .providers import make_provider
 from .resources import Resources
 from .store import Store, uid
 from .workbench import Workbench
+from .workspace_storage import check_shared_projects
 
 # One incident budget, shared by empty/malformed responses and transport failures.
 # Provider-internal HTTP retries are separate from these generation attempts.
@@ -34,9 +35,10 @@ class Runtime:
     def __init__(self, settings):
         self.s = settings
         self.root = settings.data_dir.resolve()
+        check_shared_projects(settings)
         self.store = Store(self.root / "control.sqlite")
         self.memory = Memory(self.store, self.root)
-        self.resources = Resources(self.store, self.root)
+        self.resources = Resources(self.store, self.root, shared_projects=settings.shared_projects)
         self.explorer = Explorer(self.store, self.root, self.resources)
         self.model = make_provider(settings)
         self.sandbox = Sandbox(settings, self.store)

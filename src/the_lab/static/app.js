@@ -943,7 +943,10 @@ async function settings() {
     $('#budget-jobs').value = p.max_jobs;
     $('#budget-detail').textContent = `${bytes(p.disk_used)} used. Unlimited tokens. Limits are shared by all agents.`;
     $('#pricing-note').textContent = p.cost === null ? 'API pricing is not configured, so the cost limit cannot be enforced yet. Set your contract prices below.' : `Estimated cost: $${p.cost.toFixed(4)}. Requests in progress may slightly exceed the limit.`;
-    $('#project-path').textContent = p.path;
+    $('#project-path').textContent = p.host_path || p.path;
+    $('#project-path').title = p.host_path
+        ? 'Shared with your computer in both directions. Relative paths start at your THELAB checkout. The agents keep their Linux environment in Docker.'
+        : 'Project workspace on the controller machine';
     const [config, catalog] = await Promise.all([api('/inference'), api('/inference/catalog').catch(() => ({presets: [], local_server: {running: false, models: []}, requires_restart: true}))]);
     state.modelCatalog = catalog;
     for (const id of ['local-start', 'local-stop', 'inference-check']) $('#'+id).disabled = !!catalog.requires_restart;

@@ -35,7 +35,7 @@ async def main():
   if (w/'hello.txt').exists():break
   await asyncio.sleep(.1)
  assert (w/'hello.txt').read_text()=='persisted'
- print(json.dumps({'pid':p,'mount_root':str(b._daemon_root)}))
+ print(json.dumps({'pid':p,'mount_root':b.mount_source(b.root)}))
 asyncio.run(main())
 '''
 FINISH = '''

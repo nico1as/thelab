@@ -61,9 +61,9 @@ Docker Desktop manages its own internal Linux backend. There is no additional VM
 
 ## Deployment
 
-Docker runs the controller and creates one persistent execution container per project. A named Docker volume holds the database, files and memory; each execution container receives only its own project mounts. The browser interface and isolated previews are published on loopback ports 8001 and 8002. Gemini needs no GPU.
+Docker runs the controller and creates one persistent execution container per project. Project files live in `projects/<PROJECT_ID>/` beside this README, shared with the containers in both directions. Open that folder in Finder, Explorer or VS Code: your edits and the agents' edits affect the same files. A named Docker volume keeps the database, credentials, command logs and agents' Linux Python environments. Each agent container receives only its own project mounts. The browser interface and isolated previews are published on loopback ports 8001 and 8002. Gemini needs no GPU.
 
-Files remain accessible through the explorer. To copy a workspace to your machine, use `docker compose cp thelab:/data/projects/PROJECT_ID ./my-project`. See [Operations](docs/operations.md) for persistence, backup and shutdown behavior.
+Files also remain accessible through THELAB's explorer. **Existing Docker installations:** follow the [one-time migration](docs/shared-projects.md#existing-installations) before starting this version. Set `LAB_PROJECTS_DIR` in `.env` to choose another host folder. See [Shared project folders](docs/shared-projects.md) for editing behavior and [Operations](docs/operations.md) for backup and shutdown.
 
 THELAB is a single-operator application. It listens on loopback and has no multiuser authentication: use an SSH tunnel for remote access. Agents share their workspace and must coordinate edits; container isolation does not make arbitrary generated code trustworthy. Provider costs and project resource use remain your responsibility.
 

@@ -1,6 +1,7 @@
 .venv/
 .env
 data/
+/projects/
 __pycache__/
 .pytest_cache/
 .ruff_cache/
